@@ -6,6 +6,22 @@
 > **Rev. 2 — 10/11/2026:** R6, R13, R14, R17, R21 y R23 ajustadas tras reunión con el cliente.
 > **Rev. 3:** R1 y R2 con mínimos (4 de equipo, 1 de área); R11 y R12 con los festivos especiales
 > (Navidad y Semana Santa repartidos aparte).
+> **Rev. 4 — 17/11/2026:** notas de reparto (guardias separadas al máximo, bolsa «Vacío»
+> uniforme y sin días seguidos) y del Excel generado (columna de horas más ancha, versión
+> marcada en la hoja).
+> **Rev. 5 — 17/11/2026:** R20b ampliada (los «Vacío» también se reparten de forma
+> equitativa **entre meses**) y R26c nueva (cuadrícula completa del segundo módulo y
+> fechas del resumen visibles).
+> **Rev. 6 — 17/11/2026:** R20b ampliada de nuevo: el «Vacío» recibe además su **parte
+> proporcional de festivos y festivos especiales** (Navidad / Semana Santa), de cada
+> tipo de día, como una enfermera de área más.
+> **Rev. 7 — 17/11/2026:** R12c reescrita: cada letra hace **máximo un festivo especial
+> al año** (Navidad o Semana Santa, indistinto) — ya no hay grupos fijos. R12d nueva:
+> en el área (y el «Vacío»), quien acabe con dos especiales los reparte entre Navidad
+> y Semana Santa.
+> **Rev. 8 — 17/11/2026:** R12b ajustada a la R12c: el plan de especiales no puede dar
+> al equipo **más celdas que letras** — el exceso pasa al **área** (día no forzado más
+> tardío). Así los especiales se reparten 1 por letra y el resto entre área y «Vacío».
 
 ---
 
@@ -43,13 +59,22 @@ El calendario se genera para **cualquier año**.
 - **R12.** De cada festivo **no especial**, **la mitad de las guardias son para el equipo
   y la otra mitad para el área**. Si hay un solo módulo de guardia, los festivos se
   alternan entre equipo y área.
-- **R12b.** Los festivos especiales se reparten **aparte** de los demás: **la mitad para el
-  equipo y la mitad para el área**. Con un solo módulo, equipo y área se alternan por día,
-  empezando por el equipo; los sábados y jueves de especial son siempre del equipo.
-- **R12c.** Las enfermeras de equipo se dividen en dos grupos fijos: **Navidad** y **Semana
-  Santa**. Un miembro del equipo hace **uno u otro** grupo, nunca ambos. Un miembro de área
-  puede hacer **los dos**. El reparto entre grupos es **aleatorio**, mitad y mitad (con
-  semilla fija por año, así el mismo formulario genera siempre el mismo calendario).
+- **R12b** *(ajustada en Rev. 8).* Los festivos especiales se reparten **aparte** de los
+  demás: **la mitad para el equipo y la mitad para el área**. Con un solo módulo, equipo
+  y área se alternan por día, empezando por el equipo; los sábados y jueves de especial
+  son siempre del equipo. **Pero el equipo nunca puede tener más celdas de especial que
+  letras** (R12c): si el plan le da más, las celdas de equipo más tardías de días no
+  forzados pasan al **área** (sábados y jueves forzados solo al final, si aún sobraran).
+- **R12c** *(reescrita en Rev. 7).* Cada enfermera de **equipo** hace **máximo un
+  festivo especial al año**: si hace uno, de Navidad o de Semana Santa, ya no hace
+  otro. Solo cuando es **matemáticamente imposible** (más celdas de especial para el
+  equipo que letras disponibles) repetirá una — y será la que menos especiales tenga.
+  Antes esto se garantizaba dividiendo las letras en dos grupos fijos (Navidad /
+  Semana Santa); con la regla directa sobra ese reparto.
+- **R12d** *(nueva en Rev. 7).* En el **área** (y en el «Vacío», que es un área más)
+  el límite es por grupo: si una enfermera acaba haciendo **dos** especiales, serán
+  **uno de Navidad y otro de Semana Santa**, nunca dos del mismo grupo (salvo
+  imposibilidad matemática).
 
 ---
 
@@ -77,6 +102,11 @@ El calendario se genera para **cualquier año**.
 
 - **R18.** Las enfermeras de área cubren las guardias que el equipo no ocupa, y las horas
   se reparten de forma **equitativa** entre todas (mismo total aproximado para cada una).
+- **R18b** *(nota Rev. 4).* Las guardias de cada enfermera se colocan **lo separadas que
+  permita la carga del año**: a igualdad de condiciones se prefiere siempre a quien más
+  días de descanso lleva desde su guardia anterior. Cuando la plantilla está casi llena
+  (p. ej. 1 módulo con pocas enfermeras) hay poco margen y puede haber guardias con un
+  solo día de descanso entre ellas: es lo máximo que permiten las horas pedidas.
 
 ---
 
@@ -87,6 +117,20 @@ El calendario se genera para **cualquier año**.
   manualmente. La aplicación no las rellena.
 - **R20.** Si el año **no da para más** (se piden más horas de las que existen), se reparte
   lo máximo posible de forma equitativa y el resultado informa de las **horas sin cubrir**.
+- **R20b** *(nota Rev. 4, ampliada en Rev. 5 y Rev. 6).* Los días **«Vacío»** de la bolsa
+  se reparten por todo el año **de forma uniforme, como si fueran las guardias de otra
+  enfermera de área**, y se evita que queden en **días seguidos** (si la bolsa es mayor
+  que la mitad del año, es matemáticamente imposible y se hace lo mejor posible). Además
+  se reparten de forma **equitativa entre los meses**: si un mes acumula más «Vacío» de
+  los que le tocan (p. ej. porque las horas del área se agotan al final del año), la
+  aplicación traspasa horas de los meses con menos «Vacío» hasta nivelarlos.
+  Y desde la **Rev. 6** el «Vacío» se trata como **un área más en todo el reparto**: de
+  cada tipo de día (sábados, domingos, viernes, jueves, festivos y laborables) recibe su
+  **parte proporcional**, incluidos sus **festivos y festivos especiales** (Navidad /
+  Semana Santa) — p. ej. con 1 módulo y bolsa de ~56 celdas le corresponde 1 festivo, y
+  si el área acabó trabajando un especial lo cede al «Vacío» a cambio de un día vecino.
+  Las horas que quedan fuera de esa parte siguen siendo las horas restantes que puede
+  repartir a mano.
 
 ---
 
@@ -115,6 +159,15 @@ El calendario se genera para **cualquier año**.
 - **R25.** **Una hoja por enfermera**: su calendario del año resumido (solo con sus
   guardias) y el resumen de sus horas, festivos trabajados, etc.
 - **R26.** Título del calendario con el número de profesionales y el año elegido.
+- **R26b** *(nota Rev. 4).* La columna de **Horas** del resumen anual es más ancha para que
+  se vean los totales de 4 dígitos, y en la **esquina superior izquierda** de la hoja
+  principal aparece la **versión** de la aplicación en gris pequeño (p. ej. «v1.3»), que
+  también queda guardada en las propiedades del archivo: sirve para comprobar que el Excel
+  descargado es el último generado y no una copia antigua del navegador.
+- **R26c** *(nota Rev. 5).* Cosmética del calendario: la fila del **segundo módulo** lleva
+  su cuadrícula completa **todos los días** (se rellene ese módulo o no), y las fechas de
+  la cabecera del resumen anual («01.01»…«31.12») se ven completas aunque las columnas
+  mantengan el ancho de la maqueta.
 
 ---
 

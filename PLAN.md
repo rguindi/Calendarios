@@ -496,3 +496,137 @@ R13, R14, R17, R21 y R23, y el campo Año con inicial = año siguiente, D13). De
 menores que la sesión ejecutora puede tomar sola: tono exacto de los morados (§6.3),
 nombres de las hojas de detalle ("Detalle A"…), distribución exacta del texto del
 mensaje, y momento de la precarga de festivos (M5 vs M6).
+
+---
+
+## 13. Notas del 17/11/2026 (implementadas — v1.1)
+
+Cuatro mejoras de `notas.txt`, sin romper ninguna regla del cliente:
+
+1. **Autoajuste de anchos (nota 1)** — `GeneradorExcel._autoajustar()`: todas
+   las hojas ajustan el ancho de cada columna al texto más largo, omitiendo
+   celdas combinadas y fórmulas. En la hoja principal es «solo ensanchar» y
+   EXCLUYE la rejilla E–AN (maqueta intacta); en los detalles, los valores
+   largos (listas de festivos/parejas) se combinan B:V con `wrap_text` y alto
+   de fila calculado.
+2. **Guardias lo más espaciadas posible (nota 2)** — los desempates del
+   solver (`elegir`, parejas, `reparar`, `_pasada_area`) prefieren la
+   enfermera con MÁS días de descanso desde su guardia más próxima. En el
+   área, cada intento de `rellenar_area` se llena con TRES órdenes de días y
+   la clave del mejor intento es (fallos R18, pares de bolsa, bolsa,
+   apiñamiento gap-2, dispersión de bolsa): primero validez, luego mínimo
+   apiñamiento. Resultado (pares con 1 solo día de descanso, antes→después):
+   55→45, 48→26, 53→15 en los escenarios reales.
+3. **Bolsa «Vacío» repartida como otra enfermera de área (nota 3)** —
+   `_reservar_bolsa` reserva las celdas en posiciones cronológicas
+   ~equidistantes (`_dia_bolsa_cercano`) y sin días adyacentes; la dispersión
+   (Σ huecos²) desempata los intentos. Todos los requisitos (R18, topes,
+   72 h) se mantienen; solo cambia su horas.
+4. **Versión en cada cambio (nota 4)** — `config/version.py` con
+   `APP_VERSION = "1.1"`; se muestra en el mensaje de resultado, en A1 de la
+   hoja principal y en las propiedades del libro (cache-busting).
+
+El golden se regenera como `referencia/golden_2027_rev6.json` (el solver es
+determinista pero las heurísticas nuevas cambian la asignación); el resto de
+la suite (39 tests) pasa sin cambios.
+
+**v1.2–v1.3 (17/11/2026):** `APP_VERSION` visible también en la cabecera de la
+app al cargar la URL; columna T (Horas del resumen) más ancha para los totales
+de 4 dígitos. REGLAS_NEGOCIO.md actualizado a Rev. 4 (R18b: espaciado máximo;
+R20b: bolsa uniforme y sin días seguidos; R26b: columna T y versión en A1).
+Caso 4 EAP · 1 área · m=1 · 1034/1800 analizado: año 100 % lleno
+(220 equipo + 91 R1 + 54 Vacío), R1 en su techo de horas → los pares
+R1·Vacío·R1 son estructurales (20 de 90 huecos); reducirlos exigiría agrupar
+Vacíos seguidos, contra la regla de bolsa.
+
+**v1.4 (17/11/2026):** petición del cliente — TODAS las guardias (equipo, área
+y también los «Vacío») lo más separadas posible. El relleno del equipo ya no
+usa orden aleatorio: procesa los días por sucesión de baja discrepancia
+(razón áurea, `_orden_espaciado`), cuyo prefijo queda uniformemente repartido
+por todo el año; los días libres que el equipo deja — materia prima de R y
+Vacío — heredan el reparto uniforme. Caso del cliente: Vacío por mes
+2-4-4-5-4-4-5-4-4-5-6-7 (antes 1…8), agosto con Vacíos los días 4/12/17/28,
+gap-2 de R1 20→16 y del equipo 15. Escenarios estándar (gap-2 área):
+55→21, 48→28, 53→18. Golden regenerado como `golden_2027_rev7.json`.
+
+**v1.5 (17/11/2026):** notas nuevas del cliente sobre su caso (4 EAP · 1 área ·
+m=1 · 1034/1800 con festivos 2/2 y 8/9; reproducción EXACTA: enero 2,
+noviembre 8, diciembre 6 «Vacío»). (1) No era un bug pero sí era mejorable:
+el área agotaba sus 1800 h antes de acabar el año (orden aleatorio) y los
+días libres que ya no podía cubrir se acumulaban en noviembre-diciembre.
+El relleno del área usa ahora el orden de baja discrepancia y un pase final
+`_equilibrar_vacio` traspasa horas de los meses con menos «Vacío» a los que
+tienen más (misma categoría/horas: tope, equidad y R18 intactos): queda
+4,4,4,5,5,5,5,5,5,5,5,5, sin «Vacío» seguidos y F7 verde. (2) Las fechas
+«01.01»…«31.12» de la cabecera del resumen (fila 78, columnas O-R) no
+cabían en el ancho 5 de la maqueta (en la plantilla original esas columnas
+tenían ancho por defecto): fuente 9 pt con «reducir hasta ajustar», la
+maqueta no se toca. (3) La fila del segundo módulo lleva cuadrícula
+completa todos los días (antes solo al rellenarla o en finde/festivos).
+Golden regenerado como `golden_2027_rev8.json` (el caso golden no cambia;
+estándar: gap-2 área 21→22, 28→31, 18→5, 259). REGLAS_NEGOCIO.md → Rev. 5
+(R20b ampliada, R26c).
+
+**v1.6 (17/11/2026):** nota del cliente: «vacío se trate como si fuera un
+área más, con la diferencia que solo le van a quedar las horas restantes,
+pero quiero que le toquen sus festivos y sus descansos de forma homogénea»
+(había visto 2 especiales en la letra D y ninguno en el Vacío). Tres
+mecanismos nuevos: (1) `_reservar_bolsa` **estratificada por categoría**
+(S, D, V, J, F, LMX — los especiales son S/F): de cada tipo el Vacío
+reserva su parte proporcional, equidistante dentro de la categoría;
+(2) `_ceder_especiales_a_bolsa`: los especiales que el área acabó
+trabajando pasan al Vacío intercambiándolos por un día de bolsa VECINO
+(al trabajarlo desaparece el riesgo de «Vacío» seguido y el especial queda
+libre; tope de horas comprobado); (3) `_nivelar_parte_bolsa`: si el área
+absorbió parte de la bolsa, intercambios de MISMAS HORAS devuelven al
+Vacío su parte por categoría (donantes especiales primero, días tomados
+de categorías con exceso, R18 comprobada). El equilibrado mensual
+(`_cubrir_con_swap`) gana `donar_especiales` y `solo_misma_cat` para no
+deshacer nunca la parte de especiales ni la proporción por categorías.
+Resultado en su caso: el especial 24/12 pasa al Vacío (festivos: A 4,
+B 4, C 3, D 4, R1 1, Vacío 1 = su meta proporcional), 4–5 «Vacío»/mes,
+0 seguidos, F7 verde, R1 1791/1800. Golden regenerado como
+`golden_2027_rev9.json` (2 celdas de bolsa: la nivelación por categorías
+mueve el exceso de F al área). Deriva métrica aceptada solo en el
+escenario sintético sin tope de área (pares 0→30, estructurales); los
+escenarios del cliente siguen con 0 pares. REGLAS_NEGOCIO.md → Rev. 6.
+
+**v1.7 (17/11/2026):** el cliente reescribe la parte de especiales: «en el
+equipo, sólo puede hacer un festivo especial, ya sea Semana Santa o
+Navidad; si hace uno no hace el otro (a no ser que matemáticamente sea
+imposible). El reparto de R12c en equipo era para que no hiciese 2
+festivos, pero sobra; es más válido para el área, que si le toca hacer 2
+especiales quiero que se reparta entre Semana Santa y Navidad». Cambios:
+(1) eliminados los grupos fijos NAV/SS de las letras (`grupo_nurse`,
+`grupo_ok`); (2) `puede_eq` bloquea a quien ya tenga un especial y
+`especiales()` reparte con mínimo de especiales — con más celdas que
+letras (p. ej. 5 y 4) repite la que menos tenga, que es el rescate
+matemático que admite el cliente; (3) R12d nueva: en `_pasada_area`,
+`_cubrir_con_swap` y `_ceder_especiales_a_bolsa` quien recibe o conserva
+un segundo especial prefiere el grupo que no tenga (NAV+SS). Resultado en
+su caso (4 EAP · 1 área · 1 módulo): A 1, B 1, C 1, D 2 (matemáticamente
+forzado: 5 celdas de especial para 4 letras — rota por año), Vacío 24/12
+(su parte), R1 0 especiales (el único especial fuera del plan lo tiene el
+Vacío por la nota anterior), F7 verde, horas intactas (1023/1791). En el
+golden (11 letras, 2 módulos) la regla nueva reparte los 6 especiales
+entre 6 letras distintas. Golden → `golden_2027_rev10.json`; test de
+grupos reescrito (máximo 1 por letra + área sin repetir grupo);
+REGLAS_NEGOCIO.md → Rev. 7.
+
+**v1.8 (17/11/2026):** seguía saliendo «D 2 especiales de Navidad y R1
+ninguno». Causa raíz: el plan de celdas R12b/R13 daba al equipo 5 de los
+6 especiales con 1 módulo (sesgo «empezando por equipo» + sáb/jue forzados),
+obligando a una letra a repetir. Cambios: (1) `celdas_equipo_especiales`
+gana `n_equipo` y **limita las celdas de equipo al nº de letras** — el
+exceso pasa al área por el día no forzado más tardío (31/12 en su caso);
+(2) el tope se propaga a cuotas (`CeldasFestivasEquipo`), solver y
+validador; (3) `especiales()`: si una letra repite (imposible evitarlo),
+su 2.º especial es del OTRO grupo (R12d también en equipo); (4)
+`_equilibrar_vacio` prueba todos los meses donantes y como último recurso
+categoría distinta con guarda R18 (antes probaba solo el mes peor y
+abortaba). Resultado en su caso: **1/1 B · 25/3 C · 26/3 A · 25/12 D ·
+31/12 R1 · 24/12 Vacío** — 1+1+1+1+1+1, D sin repetir, R1 con su
+especial y el Vacío conserva el suyo; Vacío 4–5/mes, 0 seguidos, F7
+verde, equipo 1033 h (desvío 1 h), R1 1796/1800. Golden rev10 sin
+cambios (con 11 letras el tope no actúa); test nuevo del tope del plan.
+REGLAS_NEGOCIO.md → Rev. 8.

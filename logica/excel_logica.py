@@ -19,6 +19,7 @@ import io
 from dataclasses import dataclass
 
 from config.parametros import CAMPOS_NUMERICOS
+from config.version import APP_VERSION
 
 from .calendario import Calendario
 from .cuotas import factibilidad
@@ -370,7 +371,8 @@ def procesar(parametros: dict) -> Resultado:
     return Resultado(
         ok=True,
         mensaje=_informe(asign, cuotas, cal, n_ar, horas_area, modulos,
-                         n_oficiales=n_oficiales, n_propios=n_propios) + extra,
+                         n_oficiales=n_oficiales, n_propios=n_propios) + extra
+                + f"\n\n*v{APP_VERSION}*",
         contenido=bufer.getvalue(),
         archivo=f"Calendario {anio}.xlsx",
     )

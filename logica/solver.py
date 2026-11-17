@@ -95,12 +95,14 @@ def libre(estados: dict[str, Estado], nombre: str, fecha: datetime.date) -> bool
 
 def elegir(candidatas: list[str], estados: dict[str, Estado], clave: str,
            fecha: datetime.date) -> str:
-    """Enfermera con menos guardias de la categoría (empate: menos total y más
-    días sin guardia) — heurística del modelo validado en 2027."""
+    """Enfermera con menos guardias de la categoría (empate: menos total y,
+    a igualdad, la MÁS ESPACIADA — mayor distancia a su guardia más próxima;
+    nota 2 del 17/11/2026: el desempate del modelo 2027 prefería la menor
+    distancia, lo que agrupaba las guardias)."""
     def orden(n: str) -> tuple:
         st = estados[n]
-        gap = min((fecha - f).days for f in st.fechas) if st.fechas else 999
-        return (st.cont[clave], st.total, gap, n)
+        gap = min((abs((fecha - f).days) for f in st.fechas), default=999)
+        return (st.cont[clave], st.total, -gap, n)
     return min(candidatas, key=orden)
 
 
@@ -146,23 +148,20 @@ class Solver:
         self.horas_equipo = horas_equipo
         self.horas_area = horas_area        # 0 = sin límite (cubren celdas libres)
         self.cuotas = cuotas
-        # Orden aleatorio de los rellenos: reparte las celdas sin cubrir por
-        # todo el año (no se acumulan al final). Semilla fija por año para
-        # que el resultado sea reproducible.
+        # Semilla fija por año para que el resultado sea reproducible.
+        # (Los rellenos ya no usan orden aleatorio: procesan los días de más
+        # aislados a más rodeados, `_orden_espaciado`, nota del 17/11/2026;
+        # el rng queda para la sonda y los intentos del área.)
         self.rng = random.Random(cal.anio)
         self.equipo = [LETRAS[i] for i in range(n_equipo)]
         self.area = [f"R{i + 1}" for i in range(n_area)]
         self.eq: dict[str, Estado] = {n: Estado() for n in self.equipo}
         self.ar: dict[str, Estado] = {n: Estado() for n in self.area}
-        # R12: cada enfermera de equipo trabaja UN solo grupo de festivos
-        # especiales (NAV = 1/1, 24, 25, 31/12; SS = Semana Santa). Reparto
-        # aleatorio, mitad y mitad, con semilla fija por año.
-        orden_grupos = list(self.equipo)
-        random.Random(f"grupos-{cal.anio}").shuffle(orden_grupos)
-        mitad = (len(orden_grupos) + 1) // 2
-        self.grupo_nurse: dict[str, str] = {
-            n: ("NAV" if i < mitad else "SS") for i, n in enumerate(orden_grupos)}
-        self.plan_eq: dict[datetime.date, int] = cal.celdas_equipo_especiales(modulos)
+        # Rev. 7: ya no hay grupos NAV/SS entre las letras — cada enfermera
+        # de equipo hace MÁXIMO UN especial al año (R12c), y en el área quien
+        # acabe con dos los reparte entre Navidad y Semana Santa (R12d).
+        self.plan_eq: dict[datetime.date, int] = cal.celdas_equipo_especiales(
+            modulos, n_equipo)
 
         # celdas por fecha: lista de `modulos` casillas None ('eq', n) / ('ar', n)
         self.celdas: dict[datetime.date, list[tuple[str, str] | None]] = {
@@ -201,44 +200,67 @@ class Solver:
     def cabe_eq(self, dia: Dia) -> bool:
         return len(self.equipo_en_dia(dia.fecha)) < self.eq_permitidas(dia)
 
-    def grupo_ok(self, nombre: str, dia: Dia) -> bool:
-        """R12: una enfermera de equipo solo trabaja especiales de su grupo."""
-        return dia.grupo_especial is None or self.grupo_nurse[nombre] == dia.grupo_especial
-
     def puede_eq(self, nombre: str, dia: Dia) -> bool:
-        return (self.cabe_eq(dia) and self.grupo_ok(nombre, dia)
+        """R12c (Rev. 7): una enfermera de equipo hace MÁXIMO UN festivo
+        especial al año (NAV o SS, indistinto). El caso imposible (más
+        celdas de especial que letras) lo resuelve `especiales` con su
+        reserva; aquí se bloquea a quien ya tenga uno."""
+        if (dia.grupo_especial is not None
+                and self.n_especiales(self.eq[nombre].fechas) >= 1):
+            return False
+        return (self.cabe_eq(dia)
                 and nombre not in self.equipo_en_dia(dia.fecha)
                 and libre(self.eq, nombre, dia.fecha))
 
     # -- F4a: parejas sábado → jueves +5 ------------------------------------
+    def _orden_espaciado(self, dias: list[Dia]) -> list[Dia]:
+        """Nota del 17/11/2026: orden de procesamiento de los días de un
+        relleno por sucesión de baja discrepancia (razón áurea): cualquier
+        PREFIJO del orden queda repartido uniformemente por todo el año.
+        Así, se agoten las cuotas donde se agoten, las guardias del equipo
+        — y los días que quedan libres para el área y la bolsa «Vacío», que
+        son el resto del orden — quedan lo más separadas posibles. (El
+        shuffle aleatorio anterior agrupaba los días libres; la inserción
+        max-min sesgaba hacia el principio del año.) Determinista."""
+        phi = 0.6180339887498949
+        return sorted(dias, key=lambda dd: ((dd.fecha.toordinal() * phi) % 1,
+                                            dd.fecha))
+
     def parejas(self) -> None:
         """Pareja emblemática (§3.3): TODO sábado del pool lleva su jueves +5
         de la misma enfermera; los sábados-festivo también (D11)."""
         fin = datetime.date(self.cal.anio, 12, 31)
-        pool = self.cal.dias_de("S")            # sábados emparejables
-        pool = list(pool)
-        self.rng.shuffle(pool)                  # reparte las no cubiertas
+        pool = list(self.cal.dias_de("S"))      # sábados emparejables (cronológico)
         npairs = self.cuotas.sabados * self.n_equipo
         dobles = max(0, npairs - len(pool))
         if self.modulos == 2 and dobles:
             paso = len(pool) / dobles
-            con_doble_fmt = {int(round((k + 0.5) * paso)) for k in range(dobles)}
+            con_doble = {pool[int(round((k + 0.5) * paso))].fecha
+                         for k in range(dobles)}
         else:
-            con_doble_fmt = set()
+            con_doble = set()
+        # nota del 17/11/2026: sábados de más aislados a más rodeados, para
+        # que los sábados con pareja — y los que quedan libres — se repartan
+        pool = self._orden_espaciado(pool)
 
         jueves_fest: dict[str, int] = {}
-        for i, dd in enumerate(pool):
+        for dd in pool:
             sat = dd.fecha
             jt = sat + datetime.timedelta(days=5)
             if jt > fin:
                 continue
             dia_jt = self.cal.por_fecha(jt)
-            k = 2 if i in con_doble_fmt else 1
+            k = 2 if sat in con_doble else 1
             k = min(k, self.modulos, self.eq_permitidas(dd), self.eq_permitidas(dia_jt))
             cands = [n for n in self.equipo
                      if self.eq[n].cont["S"] < self.cuotas.sabados
                      and self.puede_eq(n, dd) and self.puede_eq(n, dia_jt)]
-            cands.sort(key=lambda n: (self.eq[n].cont["S"], self.eq[n].total, n))
+            # desempate espaciado (nota 2): preferir la enfermera cuya guardia
+            # más próxima esté más lejos del sábado
+            cands.sort(key=lambda n: (
+                self.eq[n].cont["S"], self.eq[n].total,
+                -min((abs((sat - f).days) for f in self.eq[n].fechas),
+                     default=999), n))
             for n in cands[:k]:
                 self.put("eq", n, sat)
                 self.put("eq", n, jt)
@@ -264,7 +286,7 @@ class Solver:
                         continue
                     dj = self.cal.por_fecha(jt)
                     if (self.cabe_eq(dd) and self.cabe_eq(dj)
-                            and self.grupo_ok(n, dd) and self.grupo_ok(n, dj)):
+                            and self.puede_eq(n, dd) and self.puede_eq(n, dj)):
                         libres.append(dd)
                 if not libres:
                     break
@@ -304,20 +326,37 @@ class Solver:
 
     # -- F4b: resto de categorías -------------------------------------------
     def especiales(self) -> None:
-        """Festivos especiales (R11/R12): cada celda de equipo asignada según el
+        """Festivos especiales (R11/R12b): cada celda de equipo asignada según el
         plan mitad/mitad. Va tras las parejas, para que sus sábados y jueves
-        ya estén cubiertos, y antes del resto de categorías."""
+        ya estén cubiertos, y antes del resto de categorías.
+
+        Rev. 7 (R12c): cada letra hace MÁXIMO UN especial al año, de cualquier
+        grupo — se cubren las celdas con las letras a cero y solo cuando
+        sobran celdas para las letras (matemáticamente imposible el reparto
+        de 1 por letra, p. ej. 5 celdas y 4 letras) repite la que menos
+        especiales tenga."""
         dias = [dd for dd in self.cal.dias_de("F") if dd.grupo_especial is not None]
         self.rng.shuffle(dias)
         for dd in dias:
             while len(self.equipo_en_dia(dd.fecha)) < self.eq_permitidas(dd):
-                cands = [n for n in self.equipo if self.puede_eq(n, dd)]
+                cands = [n for n in self.equipo
+                         if self.cabe_eq(dd)
+                         and n not in self.equipo_en_dia(dd.fecha)
+                         and libre(self.eq, n, dd.fecha)]
                 if not cands:
                     break
-                # equilibrio: primero quien tenga menos festivos especiales
+                # equilibrio: primero quien tenga menos festivos especiales;
+                # si alguna va a repetir (R12c: imposible el reparto 1 por
+                # letra), que su segundo especial sea del OTRO grupo (R12d)
                 minimo = min(self.n_especiales(self.eq[n].fechas) for n in cands)
                 cands = [n for n in cands
                          if self.n_especiales(self.eq[n].fechas) == minimo]
+                if minimo >= 1:
+                    sin_grupo = [n for n in cands
+                                 if not any(self.cal.por_fecha(f).grupo_especial
+                                            == dd.grupo_especial
+                                            for f in self.eq[n].fechas)]
+                    cands = sin_grupo or cands
                 self.put("eq", elegir(cands, self.eq, "F", dd.fecha), dd.fecha)
 
     def rellenar(self, clave: str, dias: list[Dia], metas: dict[str, int]) -> None:
@@ -333,9 +372,14 @@ class Solver:
             paso = len(dias) / dobles
             con_doble = {int(round((k + 0.5) * paso)) for k in range(dobles)}
         dias = list(dias)
-        self.rng.shuffle(dias)                  # reparte las celdas sin cubrir
-        for i, dd in enumerate(dias):
-            k = 1 + (1 if i in con_doble else 0)
+        con_doble = {dias[i].fecha for i in con_doble if i < len(dias)}
+        # nota del 17/11/2026: en vez de un orden aleatorio (que dejaba los
+        # días libres agrupados), procesarlos de más aislados a más rodeados:
+        # las guardias del equipo y los días que quedan para el área y la
+        # bolsa «Vacío» quedan lo más separados posible por todo el año
+        dias = self._orden_espaciado(dias)
+        for dd in dias:
+            k = 1 + (1 if dd.fecha in con_doble else 0)
             for _ in range(k):
                 if not self.cabe_eq(dd):
                     break
@@ -359,16 +403,20 @@ class Solver:
                           reverse=True)
             progreso = False
             for n in faltanos:
-                colocado = False
-                for dd in dias:
-                    if not self.puede_eq(n, dd):
-                        continue
-                    self.put("eq", n, dd.fecha)
-                    colocado = True
-                    progreso = True
-                    break
-                if progreso and colocado:
-                    break                     # reevaluar el orden de déficit
+                factibles = [dd for dd in dias if self.puede_eq(n, dd)]
+                if not factibles:
+                    continue
+                # nota 2 (17/11/2026): colocar a la enfermera en el día que la
+                # deje más espaciada (mayor distancia a su guardia más próxima)
+                def separacion(dd: Dia) -> int:
+                    return min((abs((dd.fecha - f).days)
+                                for f in self.eq[n].fechas), default=999)
+                mejor = max(factibles,
+                            key=lambda d_: (separacion(d_),
+                                            -d_.fecha.toordinal()))
+                self.put("eq", n, mejor.fecha)
+                progreso = True
+                break                         # reevaluar el orden de déficit
             if not progreso:
                 return
 
@@ -422,9 +470,31 @@ class Solver:
                 break
             cat = categoria_dia(dd)
             especial = dd.grupo_especial is not None
-            a = min(cands, key=lambda x: (
-                self.n_especiales(self.ar[x].fechas) if especial else 0,
-                self.ar[x].cont[cat], self.ar[x].horas, self.ar[x].total, x))
+            # nota 2 (17/11/2026): guardias lo más espaciadas posible sin
+            # tocar los requisitos. Se elige dentro de la banda de equidad
+            # (horas ≤ mínima + 1 guardia, R18 «mismo total aproximado») la
+            # enfermera con MÁS días de descanso desde su guardia más próxima;
+            # el reparto proporcional por categorías sigue antes.
+            min_h = min(self.ar[x].horas for x in cands)
+
+            def clave_area(x: str) -> tuple:
+                descanso = min((abs((dd.fecha - f).days)
+                                for f in self.ar[x].fechas), default=999)
+                # R12d (Rev. 7): si una enfermera de área acaba con dos
+                # especiales, uno de Navidad y otro de Semana Santa —
+                # primero quien no tenga ya ese grupo
+                repite = (especial
+                          and any(self.cal.por_fecha(f).grupo_especial
+                                  == dd.grupo_especial
+                                  for f in self.ar[x].fechas))
+                return (
+                    1 if repite else 0,
+                    self.n_especiales(self.ar[x].fechas) if especial else 0,
+                    self.ar[x].cont[cat],
+                    self.ar[x].horas > min_h + dd.horas,
+                    -descanso,
+                    self.ar[x].horas, self.ar[x].total, x)
+            a = min(cands, key=clave_area)
             self.put("ar", a, dd.fecha)
             ocupadas.append(a)            # evita duplicar en el mismo día
 
@@ -432,12 +502,15 @@ class Solver:
         """F5: cubre celdas libres con el área; las restantes van a la bolsa
         «Vacío».
 
-        La bolsa, además de repartirse por todo el año (orden aleatorio),
-        intenta que sus días NO queden seguidos: una pasada sonda mide la
-        capacidad real del área y las celdas que quedará sin cubrir se
-        reservan eligiendo días sin adyacencias (best effort: si la bolsa
-        supera la mitad de los días, es imposible). Se hacen hasta 3 intentos
-        y se queda el de menos bolsa."""
+        La bolsa se reparte por todo el año como si fuera otro miembro del
+        área (nota 3 del 17/11/2026): una pasada sonda mide la capacidad real
+        del área y las celdas que quedará sin cubrir se reservan en
+        posiciones cronológicas ~equidistantes y sin adyacencias (best effort:
+        si la bolsa supera la mitad de los días, es imposible). Se hacen hasta
+        3 intentos (cada uno prueba VARIOS órdenes de llenado) y se queda el
+        sin categorías desproporcionadas (R18), con menos bolsa y menos días
+        de bolsa seguidos, con menos guardias de área apretadas (nota 2) y
+        con la bolsa más uniformemente repartida (Σ huecos² mínima)."""
         tope = self.horas_area
         dias = list(self.cal.dias)
 
@@ -452,35 +525,84 @@ class Solver:
 
         # -- intentos: reservar la bolsa en días SIN adyacencias y cubrir el --
         # resto (los días reservados se intentan al final, por si sobra
-        # capacidad real). Se queda el intento con menos bolsa y menos días
-        # de bolsa seguidos.
-        orden = list(dias)
-        self.rng.shuffle(orden)
+        # capacidad real). Cada intento se llena con TRES órdenes de días
+        # (nota 2 del 17/11/2026): especiales primero, el de la sonda y
+        # cronológico; el voraz deriva según el orden cuando los bloqueos de
+        # vecinos se encadenan, así que se elige el mejor por la clave.
+        # nota del 17/11/2026 (caso 4 EAP · 1 área · 1 módulo): con orden
+        # aleatorio el área agotaba sus horas antes de acabar el año y los
+        # días libres que ya no podía cubrir se acumulaban en noviembre-
+        # diciembre (8 y 6 «Vacío») mientras en enero apenas quedaban (2).
+        # Con el orden de baja discrepancia el consumo de horas es uniforme
+        # y los «Vacío» heredan ese reparto en todos los meses.
+        orden = self._orden_espaciado(dias)
         # los festivos especiales van primero: son pocos y el equilibrio
         # entre áreas depende de asignarlos antes de que se bloqueen
         orden.sort(key=lambda dd: dd.grupo_especial is None)
+        ordenes = [orden, self._orden_espaciado(dias),
+                   sorted(dias, key=lambda d: d.fecha)]
         pend = f_total - cubiertas_sonda          # celdas que quedará sin cubrir
-        mejor = None                              # ((pares, bolsa), instantánea)
+        mejor = None                              # ((pares, bolsa, desvío, dispersión), instantánea)
         for _ in range(3):
-            saltar = self._reservar_bolsa(orden, pend)
-            for dd in orden:
-                self._pasada_area(dd, tope, saltar.get(dd.fecha, 0))
-            for dd in orden:                      # último intento en reservados
-                if dd.fecha in saltar:
-                    self._pasada_area(dd, tope, 0)
-            cubiertas = sum(len(st.fechas) for st in self.ar.values())
-            bolsa = f_total - cubiertas
-            clave = (self._pares_bolsa(), bolsa)
-            if mejor is None or clave < mejor[0]:
-                mejor = (clave, self._snapshot())
-            if bolsa == 0:
+            mejor_intento = None
+            for orden_int in ordenes:
+                saltar = self._reservar_bolsa(orden_int, pend)
+                for dd in orden_int:
+                    self._pasada_area(dd, tope, saltar.get(dd.fecha, 0))
+                for dd in orden_int:              # último intento en reservados
+                    # (los especiales reservados SON la parte del «Vacío»:
+                    # no se le ofrecen al área)
+                    if dd.fecha in saltar and dd.grupo_especial is None:
+                        self._pasada_area(dd, tope, 0)
+                cubiertas = sum(len(st.fechas) for st in self.ar.values())
+                bolsa = f_total - cubiertas
+                # notas 2 y 3 (17/11/2026): gana el intento sin categorías
+                # desproporcionadas (R18, regla dura), con menos bolsa y menos
+                # pares de bolsa, con MENOS guardias de área apretadas (un solo
+                # día de descanso) y la bolsa más uniformemente repartida
+                clave = (self._fallos_proporcional(), self._pares_bolsa(),
+                         bolsa, self._apiñamiento_area(),
+                         self._dispersion_bolsa())
+                if mejor_intento is None or clave < mejor_intento[0]:
+                    mejor_intento = (clave, self._snapshot())
+                self._reset_area()
+            if mejor is None or mejor_intento[0] < mejor[0]:
+                mejor = mejor_intento
+            if mejor_intento[0][1] == 0:          # bolsa lograda a cero
                 break
-            pend = bolsa                          # reintentar con el nuevo objetivo
-            self._reset_area()
+            pend = mejor_intento[0][1]            # reintentar con el nuevo objetivo
 
         if mejor is not None:
             self._restaurar(mejor[1])
         self._reparar_pares()
+        self._ceder_especiales_a_bolsa()     # su parte de especiales al «Vacío»
+        self._nivelar_parte_bolsa()          # la parte del «Vacío» por categorías
+        self._equilibrar_vacio()             # y su reparto entre meses
+
+    def _fallos_proporcional(self) -> int:
+        """Nº de categorías con reparto DESPROPORCIONADO entre las enfermeras
+        de área (R18, regla dura: la menor ≥ 70 % de la mayor; tolera las de
+        menos de 8 celdas). Va PRIMERO en la clave: un intento que la incumpla
+        no pasaría la validación F7 aunque tenga menos bolsa."""
+        if not self.ar:
+            return 0
+        fallos = 0
+        for cat in ("S", "D", "V", "J", "F", "LMX"):
+            valores = [st.cont[cat] for st in self.ar.values()]
+            if max(valores) >= 8 and min(valores) * 10 < max(valores) * 7:
+                fallos += 1
+        return fallos
+
+    def _apiñamiento_area(self) -> int:
+        """Nº de parejas de guardias del área separadas solo 2 días (un solo
+        día de descanso entre ellas, la queja del cliente): a igualdad de
+        fallos, pares y bolsa, gana el intento con MENOS (nota 2 del
+        17/11/2026: guardias lo más espaciadas posible)."""
+        total = 0
+        for st in self.ar.values():
+            fs = sorted(st.fechas)
+            total += sum(1 for a, b in zip(fs, fs[1:]) if (b - a).days == 2)
+        return total
 
     def _reparar_pares(self) -> None:
         """Post-optimización: rompe parejas de días de bolsa SEGUIDOS moviendo
@@ -503,11 +625,16 @@ class Solver:
                     continue
                 break
 
-    def _cubrir_con_swap(self, objetivo: datetime.date, tope: int) -> bool:
+    def _cubrir_con_swap(self, objetivo: datetime.date, tope: int,
+                         donantes_mes: int | None = None,
+                         donar_especiales: bool = True,
+                         solo_misma_cat: bool = False) -> bool:
         """Intenta cubrir una celda de `objetivo` (día con celda en bolsa)
         moviendo una guardia de área: una enfermera deja un día `x` (cuyos
         vecinos quedan cubiertos, para no crear un par nuevo) y toma
-        `objetivo`. Devuelve True si lo logra."""
+        `objetivo`. Devuelve True si lo logra. Con `donantes_mes`, el día
+        cedido debe estar en ese mes (nota del 17/11/2026: así el
+        intercambio traspasa horas de un mes a otro)."""
         da = self.cal.por_fecha(objetivo)
         if not self.hueco(objetivo):
             return False                      # ya no queda celda libre
@@ -525,7 +652,11 @@ class Solver:
             for x in sorted(st.fechas):
                 if x == objetivo or x in bolsa_antes:
                     continue      # el donante debe estar totalmente cubierto
+                if donantes_mes is not None and x.month != donantes_mes:
+                    continue      # solo donantes del mes pedido
                 dx = self.cal.por_fecha(x)
+                if not donar_especiales and dx.grupo_especial is not None:
+                    continue      # no mover los especiales de la enfermera
                 if tope > 0 and st.horas - dx.horas + da.horas > tope:
                     continue                  # se pasaría del objetivo
                 # sin dos días seguidos tras el movimiento (x ya no cuenta)
@@ -541,6 +672,8 @@ class Solver:
                 if categoria_dia(dx) == cat_obj:
                     misma_cat.append((n, x))  # el reparto no cambia
                     continue
+                if solo_misma_cat:
+                    continue                  # no alterar la parte por categorías
                 # donante de otra categoría: solo si el reparto por
                 # categorías sigue proporcional tras el movimiento
                 cont_nuevo = {m: dict(self.ar[m].cont) for m in self.area}
@@ -549,10 +682,15 @@ class Solver:
                 cont_nuevo[n][cat_obj] += 1
                 if reparto_proporcional(cont_nuevo):
                     otras.append((st.cont[cat_x], n, x))
-        def clave(p: tuple[str, datetime.date]) -> int:
-            """Especiales de la enfermera tras ceder `x` (equilibrio)."""
+        def clave(p: tuple[str, datetime.date]) -> tuple:
+            """R12d (Rev. 7): para especiales, primero quien no tenga ya ese
+            grupo (un 2.º especial de área reparte Navidad y Semana Santa);
+            luego quien menos especiales tenga tras ceder `x` (equilibrio)."""
             n, x = p
-            return (self.n_especiales(self.ar[n].fechas)
+            repite = any(self.cal.por_fecha(f).grupo_especial == da.grupo_especial
+                         for f in self.ar[n].fechas)
+            return (1 if repite else 0,
+                    self.n_especiales(self.ar[n].fechas)
                     - (1 if self.cal.por_fecha(x).grupo_especial else 0))
 
         if misma_cat:
@@ -580,6 +718,196 @@ class Solver:
         i = next(i for i, v in enumerate(celdas) if v == ("ar", n))
         celdas[i] = None
 
+    def _equilibrar_vacio(self) -> None:
+        """Nota del 17/11/2026 (caso 4 EAP · 1 área · 1 módulo): el área
+        agota sus horas según avanza el año y puede dejar los «Vacío»
+        acumulados en los meses finales (8 en noviembre, 6 en diciembre)
+        mientras en enero apenas quedan (2), aunque el total sea el mismo.
+        Este pase traspasa horas de los meses con menos «Vacío» a los que
+        tienen más: cubre un «Vacío» del mes más cargado cediendo una
+        guardia del mes más descargado (`_cubrir_con_swap` con donantes del
+        mes pobre), hasta que ningún mes se desvía en más de 1 del reparto
+        medio o no queda ningún intercambio válido. Como donante y objetivo
+        comparten categoría y horas, el tope, la equidad y el reparto por
+        categorías no cambian; tampoco se crean «Vacío» seguidos."""
+        tope = self.horas_area
+        for _ in range(400):
+            por_mes = {m: 0 for m in range(1, 13)}
+            for fecha, celdas in self.celdas.items():
+                if any(c is None for c in celdas):
+                    por_mes[fecha.month] += 1
+            rico = max(por_mes, key=lambda m: (por_mes[m], m))
+            pobre = min(por_mes, key=lambda m: (por_mes[m], -m))
+            if por_mes[rico] - por_mes[pobre] <= 1:
+                return
+            # los «Vacío» en festivos especiales son la parte que corresponde
+            # a la bolsa: no se cubren (y tampoco se piden especiales como
+            # donantes), para no deshacer ese reparto. Se prueban TODOS los
+            # meses más descargados (no solo el peor) y, si la misma
+            # categoría no da intercambio, otra categoría con la guarda
+            # proporcional R18 de `_cubrir_con_swap`
+            objetivos = sorted(f for f, celdas in self.celdas.items()
+                               if any(c is None for c in celdas)
+                               and f.month == rico
+                               and self.cal.por_fecha(f).grupo_especial is None)
+            logrado = False
+            for pobre in sorted(por_mes, key=lambda m: (por_mes[m], -m)):
+                if por_mes[pobre] >= por_mes[rico]:
+                    break          # ya no quedan meses más descargados
+                for f in objetivos:
+                    if (self._cubrir_con_swap(f, tope, pobre,
+                                              donar_especiales=False,
+                                              solo_misma_cat=True)
+                            or self._cubrir_con_swap(f, tope, pobre,
+                                                     donar_especiales=False)):
+                        logrado = True
+                        break
+                if logrado:
+                    break
+            if not logrado:
+                return
+
+    def _ceder_especiales_a_bolsa(self) -> None:
+        """Nota del 17/11/2026: el «Vacío» es un área más y le tocan SUS
+        festivos especiales. Si el área acabó trabajando un especial (con
+        celda única), la enfermera lo cede a la bolsa a cambio de un día
+        VECINO de bolsa: al cubrirlo desaparece el riesgo de «Vacío» seguido
+        y el especial queda libre para la bolsa. El tope de horas sí puede
+        variar en el intercambio (se comprueba). R12d (Rev. 7): si al
+        «Vacío» le tocan dos especiales, uno de Navidad y otro de Semana
+        Santa — se ceden primero los del grupo que aún no tenga."""
+        grupos_bolsa = {dd.grupo_especial for dd in self.cal.dias
+                        if dd.grupo_especial is not None
+                        and self.libres_en(dd.fecha) > 0}
+        for dd in sorted((d for d in self.cal.dias
+                          if d.grupo_especial is not None),
+                         key=lambda d: (d.grupo_especial in grupos_bolsa,
+                                        d.fecha)):
+            if self.libres_en(dd.fecha) > 0:
+                continue          # la bolsa ya tiene celda ese día
+            vacío = {f for f, celdas in self.celdas.items()
+                     if any(c is None for c in celdas)}
+            for n in list(self.area_en_dia(dd.fecha)):
+                st = self.ar[n]
+                for d2 in (dd.fecha - datetime.timedelta(days=1),
+                           dd.fecha + datetime.timedelta(days=1)):
+                    # el vecino debe ser un día de bolsa PURO (todas las
+                    # celdas libres): si la enfermera ya trabajara allí el
+                    # put duplicaría la celda
+                    if (d2 not in vacío
+                            or self.libres_en(d2) != self.modulos):
+                        continue
+                    dd2 = self.cal.por_fecha(d2)
+                    if len(self.area_en_dia(d2)) >= self.area_max(dd2):
+                        continue
+                    if self.horas_area > 0 and (st.horas - dd.horas
+                                                + dd2.horas > self.horas_area):
+                        continue
+                    resto = st.fechas - {dd.fecha}
+                    if (d2 + datetime.timedelta(days=1) in resto
+                            or d2 - datetime.timedelta(days=1) in resto):
+                        continue          # sin dos días seguidos
+                    # el OTRO vecino del especial debe quedar cubierto, o la
+                    # bolsa tendría dos días seguidos
+                    otro = (dd.fecha - datetime.timedelta(days=1)
+                            if d2 == dd.fecha + datetime.timedelta(days=1)
+                            else dd.fecha + datetime.timedelta(days=1))
+                    if otro in vacío:
+                        continue
+                    self._quitar_guardia(n, dd.fecha)
+                    self.put("ar", n, d2)
+                    break
+
+    def _nivelar_parte_bolsa(self) -> None:
+        """Nota del 17/11/2026: el «Vacío» se trata como un área más, así que
+        de cada categoría (S, D, V, J, F, LMX — sus festivos y especiales
+        incluidos) le corresponde una parte proporcional de las celdas. Si
+        tras los intentos la bolsa quedó por debajo en alguna (el área la
+        absorbió al recuperar horas), se corrige: la enfermera cede un día
+        de esa categoría —festivos especiales primero— y toma a cambio un
+        día de bolsa con las MISMAS horas, prefiriendo las categorías donde
+        la bolsa tiene exceso. Al ser de la misma duración, el tope y las
+        horas de cada enfermera no cambian; el reparto por categorías se
+        comprueba con la tolerancia R18."""
+        for _ronda in range(30):
+            vac_c = {c: 0 for c in ("S", "D", "V", "J", "F", "LMX")}
+            disp_c = {c: 0 for c in ("S", "D", "V", "J", "F", "LMX")}
+            for dd in self.cal.dias:
+                cat = categoria_dia(dd)
+                disp_c[cat] += (len(self.area_en_dia(dd.fecha))
+                                + self.libres_en(dd.fecha))
+                vac_c[cat] += self.libres_en(dd.fecha)
+            n_vac = sum(vac_c.values())
+            n_ar = sum(disp_c.values()) - n_vac
+            if n_vac == 0 or n_ar == 0:
+                return
+            meta_c = {c: round(disp_c[c] * n_vac / (n_vac + n_ar))
+                      for c in vac_c}
+            vacío = {f for f, celdas in self.celdas.items()
+                     if any(c is None for c in celdas)}
+            hecho = False
+            # categorías con la bolsa por debajo de su parte, peor primero;
+            # si una no tiene intercambio válido se prueba con la siguiente
+            for cat in sorted(vac_c, key=lambda c: (meta_c[c] - vac_c[c], c),
+                              reverse=True):
+                if meta_c[cat] - vac_c[cat] <= 0:
+                    break                  # no quedan categorías deficitarias
+                # la enfermera cede un día de esa categoría
+                # (festivos especiales primero, luego cronológico)
+                donantes = sorted(
+                    ((dd.grupo_especial is None, dd.fecha, n)
+                     for dd in self.cal.dias if categoria_dia(dd) == cat
+                     for n in self.area_en_dia(dd.fecha)),
+                    key=lambda t: (t[0], t[1]))
+                for _comun, d_star, n in donantes:
+                    dd_s = self.cal.por_fecha(d_star)
+                    st = self.ar[n]
+                    # día de bolsa con las MISMAS horas y de una categoría
+                    # donde la bolsa tiene EXCESO (el cambio la acerca a su
+                    # parte en las dos categorías). Los especiales que le
+                    # corresponden a la bolsa los gestiona antes
+                    # `_ceder_especiales_a_bolsa`, con su propio mecanismo
+                    d2s = sorted(
+                        (f for f in vacío
+                         if self.cal.por_fecha(f).horas == dd_s.horas
+                         and f != d_star
+                         and self.libres_en(f) == self.modulos
+                         and f not in st.fechas
+                         and vac_c[categoria_dia(self.cal.por_fecha(f))]
+                         - meta_c[categoria_dia(self.cal.por_fecha(f))] > 0),
+                        key=lambda f: (meta_c[categoria_dia(self.cal.por_fecha(f))]
+                                       - vac_c[categoria_dia(self.cal.por_fecha(f))],
+                                       f))
+                    for d2 in d2s:
+                        dd2 = self.cal.por_fecha(d2)
+                        if len(self.area_en_dia(d2)) >= self.area_max(dd2):
+                            continue
+                        # d* pasa a la bolsa: vecinos deben quedar cubiertos
+                        if any(v in (vacío - {d2}) for v in
+                               (d_star - datetime.timedelta(days=1),
+                                d_star + datetime.timedelta(days=1))):
+                            continue
+                        resto = st.fechas - {d_star}
+                        if (d2 + datetime.timedelta(days=1) in resto
+                                or d2 - datetime.timedelta(days=1) in resto):
+                            continue      # sin dos días seguidos
+                        cont_nuevo = {m: dict(self.ar[m].cont)
+                                      for m in self.area}
+                        cont_nuevo[n][cat] -= 1
+                        cont_nuevo[n][categoria_dia(dd2)] += 1
+                        if not reparto_proporcional(cont_nuevo):
+                            continue
+                        self._quitar_guardia(n, d_star)
+                        self.put("ar", n, d2)
+                        hecho = True
+                        break
+                    if hecho:
+                        break
+                if hecho:
+                    break                  # recalcula con el estado nuevo
+            if not hecho:
+                return                    # nada corregible: parte estructural
+
     def _pares_bolsa(self) -> int:
         """Nº de parejas de días CONSECUTIVOS con celdas en bolsa."""
         fs = sorted(f for f, v in self.celdas.items()
@@ -588,23 +916,49 @@ class Solver:
 
     def _reservar_bolsa(self, orden: list[Dia], pend: int
                         ) -> dict[datetime.date, int]:
-        """Elige `pend` celdas para dejar en bolsa, preferentemente en días
-        sin adyacencias: 1.ª pasada greedy sin días seguidos; 2.ª completa
-        con lo que falte (imposible cuando la bolsa > mitad de los días)."""
+        """Elige `pend` celdas para dejar en bolsa REPARTIÉNDOLAS por todo el
+        año como si fueran las guardias de otra enfermera de área (nota 3 del
+        17/11/2026): posiciones cronológicas ~equidistantes y sin días
+        adyacentes entre sí; 2.ª pasada greedy completa lo que falte
+        (imposible cuando la bolsa > mitad de los días)."""
         saltar: dict[datetime.date, int] = {}     # fecha → celdas a dejar vacías
-        for dd in orden:                          # 1.ª pasada: no adyacentes
-            if pend <= 0:
-                break
-            libres_hoy = self.libres_en(dd.fecha)
-            f = dd.fecha
-            if libres_hoy == 0 or f in saltar:
-                continue
-            if (f + datetime.timedelta(days=1) in saltar
-                    or f - datetime.timedelta(days=1) in saltar):
-                continue
-            n = min(libres_hoy, pend)
-            saltar[f] = n
-            pend -= n
+        dias = sorted((dd for dd in orden if self.libres_en(dd.fecha) > 0),
+                      key=lambda d: d.fecha)
+        if pend > 0 and dias:
+            # nota del 17/11/2026: el «Vacío» se trata como una enfermera de
+            # área MÁS: de cada categoría (S, D, V, J, F, LMX — los festivos
+            # especiales son S/F) recibe su parte proporcional, repartida de
+            # forma homogénea —equidistante— dentro de la categoría. Así le
+            # tocan SUS festivos (incluidos los especiales, que antes el área
+            # absorbía todos), sus fines de semana y sus laborables como a
+            # cualquier otra, quedándose solo con las horas restantes
+            for cat in ("S", "D", "V", "J", "F", "LMX"):
+                de_cat = [dd for dd in dias if categoria_dia(dd) == cat]
+                k_cat = min(len(de_cat),
+                            round(len(de_cat) * pend / len(dias)))
+                if k_cat <= 0:
+                    continue
+                paso_cat = len(de_cat) / k_cat
+                for pos in sorted((j + 0.5) * paso_cat for j in range(k_cat)):
+                    dd = self._dia_bolsa_cercano(de_cat, pos, saltar)
+                    if dd is None:
+                        continue
+                    n = min(self.libres_en(dd.fecha), pend)
+                    saltar[dd.fecha] = n
+                    pend -= n
+                    if pend <= 0:
+                        return saltar
+            # posiciones ideales equidistantes a lo largo del año (k + 0.5)
+            paso = len(dias) / pend
+            for pos in sorted((k + 0.5) * paso for k in range(pend)):
+                dd = self._dia_bolsa_cercano(dias, pos, saltar)
+                if dd is None:
+                    continue
+                n = min(self.libres_en(dd.fecha), pend)
+                saltar[dd.fecha] = n
+                pend -= n
+                if pend <= 0:
+                    break
         for dd in orden:                          # 2.ª pasada: como se pueda
             if pend <= 0:
                 break
@@ -615,6 +969,34 @@ class Solver:
                 saltar[dd.fecha] = ya + n
                 pend -= n
         return saltar
+
+    def _dia_bolsa_cercano(self, dias: list[Dia], pos: float,
+                           saltar: dict[datetime.date, int]) -> Dia | None:
+        """Día con celdas libres más cercano a la posición ideal `pos` (índice
+        cronológico en `dias`) que no toque a otro día ya reservado para la
+        bolsa; None si no queda ninguno (bolsa > mitad de los días)."""
+        i = min(range(len(dias)), key=lambda k: abs(k - pos))
+        for salto in range(len(dias)):
+            for k in (i - salto, i + salto):
+                if not 0 <= k < len(dias):
+                    continue
+                f = dias[k].fecha
+                if f in saltar:
+                    continue
+                if (f + datetime.timedelta(days=1) in saltar
+                        or f - datetime.timedelta(days=1) in saltar):
+                    continue
+                return dias[k]
+        return None
+
+    def _dispersion_bolsa(self) -> int:
+        """Suma de los cuadrados de los huecos entre días de bolsa
+        consecutivos: a IGUAL nº de pares y de celdas, cuanto MENOR, más
+        uniformemente repartida está la bolsa por el año (nota 3 del
+        17/11/2026). Desempate entre intentos de `rellenar_area`."""
+        fs = sorted(f for f, v in self.celdas.items()
+                    if any(c is None for c in v))
+        return sum((b - a).days ** 2 for a, b in zip(fs, fs[1:]))
 
     def _snapshot(self) -> tuple:
         """Copia del estado del área (para conservar el mejor intento)."""

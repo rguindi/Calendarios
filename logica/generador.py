@@ -24,6 +24,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from config.version import APP_VERSION
 from .calendario import Calendario, dias_del_mes, meses_del_anio
 from .solver import Asignacion
 
@@ -60,6 +61,7 @@ FONT_ESTAD = Font(name="Calibri", size=10)
 FONT_LETRA_ESTAD = Font(name="Calibri", size=20, bold=True)
 FONT_RESUMEN = Font(name="Calibri", size=14)
 FONT_CAB_RESUMEN = Font(name="Calibri", size=14)
+FONT_FECHAS_CAB = Font(name="Calibri", size=9)   # fechas 01.01…31.12 del resumen
 
 BORDE_THIN = Side(style="thin")
 BORDE_MED = Side(style="medium")
@@ -75,6 +77,8 @@ CAJA_DER_FIN = Border(left=BORDE_THIN, right=BORDE_MED,
 CAJA_CAB = Border(left=BORDE_THIN, right=BORDE_THIN,
                   top=BORDE_MED, bottom=BORDE_THIN)
 CENTRO_C = Alignment(horizontal="center", vertical="center")
+CENTRO_AJUSTE = Alignment(horizontal="center", vertical="center",
+                          shrink_to_fit=True)
 
 # fills compartidos (los estilos de openpyxl se pueden reutilizar entre celdas)
 FILL_BLANCO = PatternFill("solid", start_color=BLANCO)
@@ -172,7 +176,14 @@ class GeneradorExcel:
         self._bloques()
         self._estadisticas()
         self._resumen_anual()
+        self._version()
         self._anchos()
+        # nota 1 (17/11/2026): ajuste al texto en TODAS las columnas de la
+        # hoja, salvo la rejilla del calendario (E–AN) para no alterar la
+        # maqueta; solo se ensancha, nunca se estrecha lo ya fijado
+        self._autoajustar(self.hoja, crecer=True,
+                          excluir=set(range(COL_INICIO_CALENDARIO,
+                                            COL_FIN_CALENDARIO + 1)))
         for nombre, n in self._nombres():
             self._detalle(nombre, n)
         return self.wb
@@ -258,12 +269,17 @@ class GeneradorExcel:
                 cn.alignment = CENTRO_C
                 # la plantilla subraya los números también en festivos
                 cn.border = BORDE_NUM
-                # equipos / área / bolsa
+                # equipos / área / bolsa. Nota del 17/11/2026: la fila de
+                # área («segundo módulo») lleva su cuadrícula completa TODOS
+                # los días, se rellene o no: antes el borde solo se dibujaba
+                # al rellenar el módulo o en finde/festivos y, con 1 módulo,
+                # la fila quedaba sin cuadrícula en los laborables
+                ws.cell(row=f_teq, column=col).border = CAJA
+                ws.cell(row=f_tar, column=col).border = CAJA
                 valores = self.celdas[dia.fecha]
                 for i, v in enumerate(valores):
                     rr = f_teq if i == 0 else f_tar
                     cel = ws.cell(row=rr, column=col)
-                    cel.border = CAJA
                     if v is not None:
                         cel.value = v
                         cel.font = FONT_GUARDIAS
@@ -394,10 +410,17 @@ class GeneradorExcel:
             cc.font = FONT_CAB_RESUMEN
             cc.alignment = CENTRO_C
             cc.fill = FILL_FINDISM
+        # nota del 17/11/2026: las 4 fechas («01.01»…«31.12», 5 caracteres)
+        # no caben en las columnas O-R de ancho 5 —la maqueta del calendario
+        # no se toca—: fuente más pequeña y «reducir hasta ajustar»
         for col_l, (texto, _md) in fest_cols.items():
             cc = ws.cell(row=cab, column=get_column_index(col_l), value=texto)
-            cc.font = FONT_CAB_RESUMEN
-            cc.alignment = CENTRO_C
+            if texto == "F":
+                cc.font = FONT_CAB_RESUMEN
+                cc.alignment = CENTRO_C
+            else:
+                cc.font = FONT_FECHAS_CAB
+                cc.alignment = CENTRO_AJUSTE
             if texto in ("F",):
                 cc.fill = FILL_NARANJA
             elif texto in ("24.12", "31.12"):
@@ -545,6 +568,59 @@ class GeneradorExcel:
             ws.column_dimensions[get_column_letter(col)].width = 4.0
         for col in "FGHIJKLNOPQRTW":
             ws.column_dimensions[col].width = 5.0
+        # nota del 17/11/2026: la columna T (Horas del resumen) necesita
+        # mostrar 4 dígitos con fuente 14 que no caben en el ancho estándar
+        ws.column_dimensions["T"].width = 6.5
+
+    # ------------------------------------------------------------------
+    def _version(self) -> None:
+        """Marca de versión (nota 4 del 17/11/2026): «vX.Y» en gris pequeño
+        en la esquina A1 de la hoja principal y en las propiedades del libro,
+        para comprobar que el archivo descargado no es una copia en caché."""
+        c = self.hoja.cell(row=FILA_TITULO, column=1, value=f"v{APP_VERSION}")
+        c.font = Font(name="Calibri", size=9, color="FF808080")
+        c.alignment = Alignment(horizontal="left", vertical="top")
+        self.wb.properties.description = \
+            f"Calendario de guardias — v{APP_VERSION}"
+
+    def _autoajustar(self, ws, minimo: float = 0.0, maximo: float = 80.0,
+                     crecer: bool = False, excluir: set[int] | None = None,
+                     excluir_filas: set[int] | None = None) -> None:
+        """Ajusta el ancho de cada columna al texto más largo que contiene
+        (nota 1 del 17/11/2026), aplicado a TODAS las hojas del libro.
+
+        - Se omiten las celdas combinadas (su texto no debe marcar el ancho
+          de una sola columna) y las fórmulas (su resultado no se conoce).
+        - El ancho estimado crece con el tamaño de fuente de cada celda.
+        - `minimo`/`maximo` acotan el resultado; con `crecer=True` solo se
+          ensancha (no se estrecha nada ya fijado por `_anchos`) y `excluir`
+          son columnas intocables (rejilla del calendario).
+        - `excluir_filas` omite filas de título con fuente grande propia.
+        """
+        excluir = excluir or set()
+        excluir_filas = excluir_filas or set()
+        combinadas: set[tuple[int, int]] = set()
+        for rango in ws.merged_cells.ranges:
+            for rr in range(rango.min_row, rango.max_row + 1):
+                for cc in range(rango.min_col, rango.max_col + 1):
+                    combinadas.add((rr, cc))
+        necesidad: dict[int, float] = {}
+        for fila in ws.iter_rows():
+            for c in fila:
+                if (c.value is None or (c.row, c.column) in combinadas
+                        or c.column in excluir or c.row in excluir_filas
+                        or str(c.value).startswith("=")):
+                    continue
+                fs = float(c.font.size or 11)
+                ancho = len(str(c.value)) * fs / 11.0 + (2 if c.font.bold else 1)
+                necesidad[c.column] = max(necesidad.get(c.column, 0.0), ancho)
+        for col, ancho in necesidad.items():
+            letra = get_column_letter(col)
+            ancho = min(max(ancho, minimo), maximo)
+            actual = ws.column_dimensions[letra].width
+            if crecer and actual is not None and ancho <= actual:
+                continue
+            ws.column_dimensions[letra].width = ancho
 
     # ------------------------------------------------------------------
     def _detalle(self, nombre: str, grupo: str) -> None:
@@ -623,9 +699,20 @@ class GeneradorExcel:
         for etiqueta, valor in filas_resumen:
             ws.cell(row=fila, column=1, value=etiqueta).font = \
                 Font(name="Calibri", size=10)
-            ws.cell(row=fila, column=2, value=valor).font = \
-                Font(name="Calibri", size=10)
+            cc = ws.cell(row=fila, column=2, value=valor)
+            cc.font = Font(name="Calibri", size=10)
+            # nota 1 (17/11/2026): los valores largos (listas de festivos y
+            # de parejas) se combinan B:V con ajuste de texto y el alto de
+            # fila se calcula para que se vean completos, sin ensanchar las
+            # columnas compactas del mini-calendario.
+            ws.merge_cells(start_row=fila, start_column=2,
+                           end_row=fila, end_column=22)
+            cc.alignment = Alignment(wrap_text=True, vertical="top")
+            ws.row_dimensions[fila].height = \
+                13.5 * max(1, -(-len(str(valor)) // 80))
             fila += 1
+        # nota 1: anchos de la hoja de detalle ajustados a su contenido
+        self._autoajustar(ws, minimo=4.0, maximo=45.0, excluir_filas={1})
 
 
 def columna_de(letra: str) -> int:

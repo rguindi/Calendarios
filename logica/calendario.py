@@ -172,13 +172,20 @@ class Calendario:
             return sum(1 for dd in self.dias if dd.weekday <= 2 and not dd.festivo)
         raise KeyError(clave)
 
-    def celdas_equipo_especiales(self, modulos: int) -> dict[datetime.date, int]:
+    def celdas_equipo_especiales(self, modulos: int,
+                                 n_equipo: int | None = None
+                                 ) -> dict[datetime.date, int]:
         """Celdas de EQUIPO de cada festivo especial (mitad/mitad, R12).
 
         Con 2 módulos, 1 celda de equipo por día y la otra es de área. Con 1
         módulo, los días de cada grupo alternan equipo/área empezando por
         equipo; los sábados y jueves especiales son siempre de equipo (pool S
         y su pareja sábado→jueves, R13).
+
+        R12c (Rev. 8): cada letra hace máximo UN especial, así que el plan no
+        puede dar al equipo MÁS celdas de especial que letras: si las da, las
+        celdas de equipo más tardías de días no forzados pasan al área (los
+        sábados y jueves forzados solo al final, si aún sobraran).
         """
         salida: dict[datetime.date, int] = {}
         for grupo in ("NAV", "SS"):
@@ -191,6 +198,16 @@ class Calendario:
                 else:
                     salida[dd.fecha] = 1 if turno == 0 else 0
                     turno ^= 1
+        if n_equipo is not None and sum(salida.values()) > n_equipo:
+            for forzadas in (False, True):
+                exceso = sum(salida.values()) - n_equipo
+                if exceso <= 0:
+                    break
+                flip = [dd.fecha for dd in reversed(self.dias)
+                        if salida.get(dd.fecha) == 1
+                        and (dd.es_sabado or dd.es_jueves) == forzadas]
+                for f in flip[:exceso]:
+                    salida[f] = 0
         return salida
 
     def dias_de(self, clave: str) -> list[Dia]:

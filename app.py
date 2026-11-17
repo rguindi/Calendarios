@@ -16,6 +16,7 @@ from pathlib import Path
 import streamlit as st
 
 from config.parametros import CAMPOS_NUMERICOS, CAMPO_FESTIVOS
+from config.version import APP_VERSION
 from logica.excel_logica import procesar
 
 RAIZ = Path(__file__).resolve().parent
@@ -88,10 +89,10 @@ st.markdown(CSS, unsafe_allow_html=True)
 # ---------------------------------------------------------------------------
 
 st.markdown(
-    """
+    f"""
     <div class="hero">
         <h1>🗓️ Generador de calendarios</h1>
-        <p>Planificación de cuadrantes para el personal de enfermería</p>
+        <p>Planificación de cuadrantes para el personal de enfermería · v{APP_VERSION}</p>
     </div>
     """,
     unsafe_allow_html=True,

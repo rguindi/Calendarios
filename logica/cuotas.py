@@ -96,7 +96,7 @@ def calcular_cuotas(cal: Calendario, n_equipo: int, modulos: int,
     # Los sábados-festivo consumen la cuota de SÁBADOS (D11), no la de festivos.
     # Con m=2: 1 celda de equipo por día festivo; con m=1: días alternos,
     # empezando por equipo.
-    festivos_equipo = CeldasFestivasEquipo(cal, modulos)
+    festivos_equipo = CeldasFestivasEquipo(cal, modulos, n_equipo)
     if n_equipo:
         cuotas.festivos = festivos_equipo.total_celdas // n_equipo
         if festivos_equipo.total_celdas % n_equipo:
@@ -127,12 +127,13 @@ def calcular_cuotas(cal: Calendario, n_equipo: int, modulos: int,
 class CeldasFestivasEquipo:
     """Celdas festivas de EQUIPO generadas para el año («f» global, §3.4)."""
 
-    def __init__(self, cal: Calendario, modulos: int):
+    def __init__(self, cal: Calendario, modulos: int,
+                 n_equipo: int | None = None):
         self.cal = cal
         self.modulos = modulos
         self.total_celdas = 0
         self._celdas: list[tuple] = []          # (fecha, índice de celda 0..m-1)
-        especiales = cal.celdas_equipo_especiales(modulos)
+        especiales = cal.celdas_equipo_especiales(modulos, n_equipo)
         turno = 0                                # alterna m=1 desde equipo
         for dd in cal.dias_de("F"):
             if dd.grupo_especial is not None:

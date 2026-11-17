@@ -287,14 +287,31 @@ class TestFestivosEspeciales(unittest.TestCase):
     # 2027: Semana Santa = jueves 25 y viernes 26 de marzo
     FEST = ["2027-01-01", "2027-03-25", "2027-03-26", "2027-12-25"]
 
-    def test_equipo_nunca_hace_navidad_y_semana_santa(self):
+    def test_equipo_maximo_un_especial_y_area_por_grupos(self):
+        """R12c/R12d (Rev. 7): cada letra hace MÁXIMO UN especial al año
+        (si es matemáticamente posible: celdas de especial ≤ nº de letras) y
+        una enfermera de área no repite grupo (si hace dos, una de Navidad y
+        otra de Semana Santa)."""
         cal, asign, err, _ = run(2027, self.FEST, 11, 3, 2, 880)
         self.assertEqual(err, "")
+        celdas_eq = sum(cal.celdas_equipo_especiales(2)[dd.fecha]
+                        for dd in cal.dias if dd.grupo_especial)
         for nombre, fechas in asign.equipo.items():
-            grupos = {cal.por_fecha(datetime.date.fromisoformat(f)).grupo_especial
-                      for f in fechas}
-            grupos.discard(None)
-            self.assertLessEqual(len(grupos), 1, f"{nombre} hace ambos grupos")
+            esp = [f for f in fechas
+                   if cal.por_fecha(datetime.date.fromisoformat(f)).grupo_especial]
+            if celdas_eq <= len(asign.equipo):
+                self.assertLessEqual(len(esp), 1,
+                                     f"{nombre} hace {len(esp)} especiales")
+        celdas_ar = {g: sum(1 for dd in cal.dias if dd.grupo_especial == g
+                            and cal.celdas_equipo_especiales(2)[dd.fecha] < 2)
+                     for g in ("NAV", "SS")}
+        for nombre, fechas in asign.area.items():
+            for g, n in celdas_ar.items():
+                k = sum(1 for f in fechas
+                        if cal.por_fecha(datetime.date.fromisoformat(f)).grupo_especial == g)
+                if n <= len(asign.area):
+                    self.assertLessEqual(k, 1,
+                                         f"{nombre} repite grupo {g}")
 
     def test_mitad_equipo_mitad_area_con_dos_modulos(self):
         cal, asign, err, _ = run(2027, self.FEST, 11, 3, 2, 880)
@@ -305,6 +322,24 @@ class TestFestivosEspeciales(unittest.TestCase):
             n_eq = sum(dd.fecha.isoformat() in fs for fs in asign.equipo.values())
             n_ar = sum(dd.fecha.isoformat() in fs for fs in asign.area.values())
             self.assertEqual((n_eq, n_ar), (1, 1), dd.fecha)
+
+    def test_plan_limita_especiales_de_equipo_a_n_letras(self):
+        """R12c (Rev. 8): el plan no da al equipo más celdas de especial que
+        letras (cada letra hace máximo UN especial); el exceso pasa al área
+        empezando por el día no forzado más tardío (el 31/12 con 4 letras
+        en 2027)."""
+        fest6 = self.FEST + ["2027-12-24", "2027-12-31"]
+        cal = Calendario(2027, [datetime.date.fromisoformat(x)
+                                 for x in fest6])
+        plan = cal.celdas_equipo_especiales(1, 4)
+        self.assertEqual(sum(plan.values()), 4)      # tope: 4 celdas de equipo
+        self.assertEqual(plan[datetime.date(2027, 12, 31)], 0)  # la que sobra
+        self.assertEqual(plan[datetime.date(2027, 12, 24)], 0)  # alternancia
+        for dd in cal.dias:
+            if dd.grupo_especial and (dd.es_sabado or dd.es_jueves):
+                self.assertEqual(plan[dd.fecha], 1, dd.fecha)  # R13 forzado
+        plan2 = cal.celdas_equipo_especiales(1, 11)
+        self.assertEqual(sum(plan2.values()), 5)   # sin tope: 5 de 6 (R12b)
 
     def test_un_modulo_alterna_equipo_y_area(self):
         cal = Calendario(2027, [datetime.date.fromisoformat(x) for x in self.FEST])

@@ -65,7 +65,7 @@ def validar_resultado(cal: Calendario, asign: Asignacion, cuotas: Cuotas,
             fallos.append(f"{dd.fecha}: {ocupadas} ocupaciones para {modulos} celdas")
 
     # --- festivos especiales (R11/R12): mitad equipo, mitad área ----------------
-    plan_esp = cal.celdas_equipo_especiales(modulos)
+    plan_esp = cal.celdas_equipo_especiales(modulos, len(asign.equipo))
     grupos_de: dict[str, set[str]] = {}
     for dd in cal.dias:
         if dd.grupo_especial is None:
