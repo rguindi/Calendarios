@@ -13,7 +13,7 @@ Calendarios/
 ├── logica/
 │   ├── excel_logica.py        # Contrato: validar() + procesar() → Resultado
 │   ├── calendario.py          # M1: días del año, categorías, horas, Pascua (Butcher)
-│   ├── cuotas.py              # M1: cuotas fijas 6/6/6 (R13), f/LMX, mitades de festivos
+│   ├── cuotas.py              # M1: cuotas fijas 6/6/6/6 (R13), f/LMX, mitades de festivos
 │   ├── solver.py              # M2: parejas sáb→jue+5, descanso 72 h, bolsa
 │   ├── validar_resultado.py   # M3: comprobación de reglas sobre la asignación
 │   ├── generador.py           # M4: libro Excel (maqueta, fórmulas, colores, detalles)

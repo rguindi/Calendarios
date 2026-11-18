@@ -15,7 +15,8 @@ from pathlib import Path
 
 import streamlit as st
 
-from config.parametros import CAMPOS_NUMERICOS, CAMPO_FESTIVOS
+from config.parametros import (CAMPOS_NUMERICOS, CAMPO_FESTIVOS,
+                               FESTIVOS_INICIALES)
 from config.version import APP_VERSION
 from logica.excel_logica import procesar
 
@@ -124,7 +125,24 @@ for campo in CAMPOS_NUMERICOS:
 st.markdown(f"#### 🎉 {CAMPO_FESTIVOS.etiqueta}")
 
 if "festivos" not in st.session_state:
-    st.session_state.festivos = []
+    # Calendario de referencia (Zamora): 25/5 y 8/9 del año seleccionado.
+    anio_def = int(parametros.get("anio", hoy.year + 1))
+    st.session_state.festivos = [date(anio_def, mes, dia)
+                                 for mes, dia in FESTIVOS_INICIALES]
+    st.session_state.festivos_anio = anio_def
+elif st.session_state.get("festivos_anio") != parametros["anio"]:
+    # Si el usuario cambia el año, los festivos locales por defecto viajan con
+    # él (los añadidos a mano se dejan tal cual). Se recrean las claves de los
+    # widgets para que no conserven las fechas del año anterior.
+    anio_nuevo = int(parametros["anio"])
+    st.session_state.festivos = [
+        date(anio_nuevo, f.month, f.day)
+        if (f.month, f.day) in FESTIVOS_INICIALES and f.year != anio_nuevo
+        else f
+        for f in st.session_state.festivos]
+    st.session_state.festivos_anio = anio_nuevo
+    for clave in [k for k in st.session_state if k.startswith("festivo__")]:
+        del st.session_state[clave]
 
 festivos: list[date] = st.session_state.festivos
 

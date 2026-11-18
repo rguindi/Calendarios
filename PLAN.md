@@ -630,3 +630,25 @@ especial y el Vacío conserva el suyo; Vacío 4–5/mes, 0 seguidos, F7
 verde, equipo 1033 h (desvío 1 h), R1 1796/1800. Golden rev10 sin
 cambios (con 11 letras el tope no actúa); test nuevo del tope del plan.
 REGLAS_NEGOCIO.md → Rev. 8.
+
+**v1.9 (18/11/2026):** nueva `notas.txt`. (1) **Valores por defecto** del
+formulario: 11 de equipo + 3 de área, 2 módulos, 884 h de equipo (1460 h de
+área) y festivos locales 25/5 y 8/9 del año elegido (`FESTIVOS_INICIALES`).
+(2) **6/6/6/6 intocable**: los sábados festivos ya contaban como S en el
+solver; el fallo visible de «5» estaba en el resumen anual, que los movía a
+la columna F. Ahora S incluye los sábados festivos y F los excluye (sin
+duplicar horas ni guardias; si 24/12, 25/12 o 31/12 caen en sábado cuentan
+solo en S). En jueves se recalcula la compensación después de
+`parejas_reparacion`: una pareja que entra en la reparación con jueves
+festivo ya no deja a la enfermera con J=5 (caso 2031-D). (3) **Reparto
+mensual** (`_equilibrar_meses_equipo`): intercambios deterministas de piezas
+equivalentes (misma categoría y grupo especial; el sábado viaja con su
+jueves +5) que acercan el nº de guardias de cada mes a la media del mes sin
+tocar cuotas, horas, especiales ni el descanso de 72 h. En el caso cliente
+la diferencia dentro de un mes baja de 6-vs-2 a ≤2; probado 2024–2035 con
+F7 verde y 6/6/6/6 en todas. (4) **Excel**: fila 3 y fila 76 con línea
+inferior en AR:CG, y N/P/R de las filas de datos con formato condicional
+«> 0» (sin relleno fijo cuando el valor es 0). (5) `REGLAS_NEGOCIO.md`
+reescrito sin historial de revisiones ni notas de estilo; R13 ampliada a
+los 6 jueves y R16b nueva para el reparto mensual. Golden →
+`referencia/golden_2027_rev11.json`; 47 tests verdes.

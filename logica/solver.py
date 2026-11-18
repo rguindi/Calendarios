@@ -19,6 +19,7 @@ F6 bolsa. La validación F7 vive en `validar_resultado.py`.
 from __future__ import annotations
 
 import datetime
+import collections
 import random
 from dataclasses import dataclass, field
 
@@ -243,7 +244,6 @@ class Solver:
         # que los sábados con pareja — y los que quedan libres — se repartan
         pool = self._orden_espaciado(pool)
 
-        jueves_fest: dict[str, int] = {}
         for dd in pool:
             sat = dd.fecha
             jt = sat + datetime.timedelta(days=5)
@@ -264,10 +264,18 @@ class Solver:
             for n in cands[:k]:
                 self.put("eq", n, sat)
                 self.put("eq", n, jt)
-                if dia_jt.festivo:
-                    jueves_fest[n] = jueves_fest.get(n, 0) + 1
 
         self.parejas_reparacion(pool)
+        # Nota del 18/11/2026: las parejas que se completan en la pasada de
+        # reparación también pueden caer en jueves festivo y hay que
+        # compensarlas (R22). Se recalculan todas al final en vez de fiarse
+        # del registro de la primera pasada: así ninguna enfermera se queda
+        # con 5 jueves porque su pareja festiva entró en la reparación.
+        jueves_fest = {
+            n: sum(1 for f in self.eq[n].fechas
+                   if f.weekday() == 3
+                   and self.cal.por_fecha(f).festivo)
+            for n in self.equipo}
         self.compensar_jueves_festivo(jueves_fest)
 
     def parejas_reparacion(self, pool: list[Dia]) -> None:
@@ -430,6 +438,176 @@ class Solver:
                             if dd.grupo_especial is None],
                       metas_festivos(self))
         self.rellenar("LMX", self.cal.dias_de("LMX"), metas_lmx(self))
+        self._equilibrar_meses_equipo()
+
+    # -- reparto mensual del equipo (nota 5 del 18/11/2026) ------------------
+    def _items_equipo(self, n: str) -> list[tuple[tuple[datetime.date, ...],
+                                                  tuple[str, ...],
+                                                  tuple[str | None, ...]]]:
+        """Agrupa las guardias de `n` en piezas intercambiables: cada sábado
+        con su jueves +5 (R14) va junto para no romper la pareja; el resto
+        (domingos, viernes, festivos y LMX) va suelto. La firma
+        (categorías, grupos especiales) identifica piezas equivalentes: al
+        intercambiarlas no cambian las cuotas 6/6/6/6, las horas ni el
+        reparto de festivos especiales."""
+        fs = self.eq[n].fechas
+        usados: set[datetime.date] = set()
+        piezas = []
+        for s in sorted(f for f in fs if f.weekday() == 5):
+            jt = s + datetime.timedelta(days=5)
+            if jt in fs and jt.weekday() == 3:
+                ds = self.cal.por_fecha(s)
+                dj = self.cal.por_fecha(jt)
+                piezas.append(((s, jt),
+                               (categoria_dia(ds), categoria_dia(dj)),
+                               (ds.grupo_especial, dj.grupo_especial)))
+                usados.update((s, jt))
+        for f in sorted(fs - usados):
+            dd = self.cal.por_fecha(f)
+            piezas.append(((f,), (categoria_dia(dd),), (dd.grupo_especial,)))
+        return piezas
+
+    @staticmethod
+    def _separacion_ok(fs: set[datetime.date]) -> bool:
+        """Misma regla de descanso que `libre`, comprobada sobre un conjunto
+        completo (sábado: −4…−1 y +1…+4; jueves: −1 y +1/+2; resto: ±1)."""
+        orden = sorted(fs)
+        for i, a in enumerate(orden):
+            for b in orden[i + 1:]:
+                k = (b - a).days
+                if k == 1:
+                    return False                      # consecutivos
+                if a.weekday() == 5 and k in (2, 3, 4):
+                    return False                      # después del sábado
+                if b.weekday() == 5 and k in (1, 2):
+                    return False                      # antes del sábado
+                if a.weekday() == 3 and k in (1, 2):
+                    return False                      # después del jueves
+                if b.weekday() == 3 and k == 1:
+                    return False                      # antes del jueves
+        return True
+
+    def _mover_equipo(self, de: str, a: str,
+                      fechas: tuple[datetime.date, ...]) -> None:
+        """Cambia de dueño una guardia de equipo conservando la celda del día."""
+        for f in fechas:
+            dia = self.cal.por_fecha(f)
+            cat = categoria_dia(dia)
+            st_de, st_a = self.eq[de], self.eq[a]
+            st_de.fechas.remove(f)
+            st_de.cont[cat] -= 1
+            st_de.horas -= dia.horas
+            st_a.fechas.add(f)
+            st_a.cont[cat] += 1
+            st_a.horas += dia.horas
+            cs = self.celdas[f]
+            i = cs.index(("eq", de))
+            cs[i] = ("eq", a)
+
+    def _equilibrar_meses_equipo(self) -> None:
+        """Nota 5 del 18/11/2026: «hay meses que enfermeras tienen 6 guardias
+        y otra 2; intenta hacer el reparto lo más equitativo posible durante
+        el año (siempre las condiciones por delante)».
+
+        Se intercambian guardias EQUIVALENTES entre dos enfermeras de equipo
+        (misma categoría y mismo grupo de festivo especial, con el sábado y
+        su jueves +5 siempre juntos): las cuotas 6/6/6/6, las horas y los
+        festivos no cambian, y se comprueba el descanso de 72 h (R14/R15).
+        Objetivo: acercar el nº de guardias de cada enfermera en cada mes al
+        reparto medio de ese mes, sin tocar ninguna condición dura."""
+        if not self.n_equipo:
+            return
+        equipo = self.equipo
+        piezas = {n: self._items_equipo(n) for n in equipo}
+        firmas: dict[tuple, list[tuple[str, tuple[datetime.date, ...]]]] = {}
+        for n in equipo:
+            for fs, cats, grps in piezas[n]:
+                firmas.setdefault((cats, grps), []).append((n, fs))
+        total_mes = {m: sum(1 for n in equipo
+                            for f in self.eq[n].fechas if f.month == m)
+                     for m in range(1, 13)}
+        objetivo = {m: total_mes[m] / len(equipo) for m in range(1, 13)}
+
+        def cuenta() -> dict[str, collections.Counter]:
+            return {n: collections.Counter(f.month for f in self.eq[n].fechas)
+                    for n in equipo}
+
+        for _ in range(400):
+            c = cuenta()
+            excesos = sorted(
+                ((c[n][m] - objetivo[m], n, m) for n in equipo
+                 for m in range(1, 13) if c[n][m] - objetivo[m] > 1),
+                reverse=True)
+            if not excesos:
+                return
+            mejor: tuple | None = None
+            for _ex, n, m_ex in excesos:
+                deficits = sorted(
+                    ((objetivo[m] - c[n][m], m) for m in range(1, 13)
+                     if objetivo[m] - c[n][m] > 0.5), reverse=True)
+                for _de, m_de in deficits:
+                    for fs_n, cats, grps in piezas[n]:
+                        meses_n = {f.month for f in fs_n}
+                        if m_ex not in meses_n:
+                            continue
+                        for otro, fs_b in firmas.get((cats, grps), []):
+                            if otro == n:
+                                continue
+                            meses_b = {f.month for f in fs_b}
+                            if m_de not in meses_b or meses_b == meses_n:
+                                continue
+                            # coste (solo las dos enfermeras implicadas)
+                            cn = {m: c[n][m] for m in range(1, 13)}
+                            co = {m: c[otro][m] for m in range(1, 13)}
+                            for f in fs_n:
+                                cn[f.month] -= 1
+                            for f in fs_b:
+                                cn[f.month] += 1
+                            for f in fs_b:
+                                co[f.month] -= 1
+                            for f in fs_n:
+                                co[f.month] += 1
+                            nuevo = sum(
+                                (cn[m] - objetivo[m]) ** 2
+                                + (co[m] - objetivo[m]) ** 2
+                                for m in range(1, 13))
+                            viejo = sum(
+                                (c[n][m] - objetivo[m]) ** 2
+                                + (c[otro][m] - objetivo[m]) ** 2
+                                for m in range(1, 13))
+                            if nuevo >= viejo - 1e-9:
+                                continue
+                            # sin choques de fechas ni de descanso
+                            resto_n = self.eq[n].fechas - set(fs_n)
+                            resto_o = self.eq[otro].fechas - set(fs_b)
+                            if set(fs_b) & resto_n or set(fs_n) & resto_o:
+                                continue
+                            if set(fs_n) & set(fs_b):
+                                continue
+                            if not (self._separacion_ok(
+                                        resto_n | set(fs_b))
+                                    and self._separacion_ok(
+                                        resto_o | set(fs_n))):
+                                continue
+                            if mejor is None or nuevo < mejor[0]:
+                                mejor = (nuevo, n, fs_n, otro, fs_b)
+                    if mejor is not None:
+                        break
+                if mejor is not None:
+                    break
+            if mejor is None:
+                return
+            _, n, fs_n, otro, fs_b = mejor
+            # quitar antes de poner para no duplicar celdas en días comunes
+            self._mover_equipo(n, otro, fs_n)
+            self._mover_equipo(otro, n, fs_b)
+            piezas[n] = self._items_equipo(n)
+            piezas[otro] = self._items_equipo(otro)
+            # las firmas pueden contener piezas ya movidas; se reconstruyen
+            firmas = {}
+            for nn in equipo:
+                for fs, cats, grps in piezas[nn]:
+                    firmas.setdefault((cats, grps), []).append((nn, fs))
 
     def libres_en(self, fecha: datetime.date) -> int:
         """Celdas sin nadie (equipo ni área) ese día."""

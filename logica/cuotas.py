@@ -73,7 +73,7 @@ def factibilidad(cal: Calendario, n_equipo: int, modulos: int) -> tuple[bool, st
     if 6 * n_equipo <= capacidad:
         return True, ""
     return False, (
-        f"Exceso de personal: imposible aplicar la cuota fija 6/6/6 (R13). "
+        f"Exceso de personal: imposible aplicar la cuota fija 6/6/6/6 (R13). "
         f"Con {n_equipo} enfermeras de equipo y "
         f"{modulos} módulo(s) de guardia se necesitan {6 * n_equipo} sábados/domingos/viernes, "
         f"pero el año {cal.anio} solo ofrece {cuello} por jornada (capacidad {capacidad} celdas). "
@@ -108,7 +108,7 @@ def calcular_cuotas(cal: Calendario, n_equipo: int, modulos: int,
         cuotas.lmx = 0
         cuotas.avisos.append(
             f"El objetivo de horas ({horas_objetivo} h) es inferior a la base obligatoria "
-            f"de la cuota 6/6/6 ({HORAS_BASE} h): no se añade relleno y el resultado "
+            f"de la cuota 6/6/6/6 ({HORAS_BASE} h): no se añade relleno y el resultado "
             f"superará el objetivo en {HORAS_BASE - horas_objetivo} h por enfermera.")
         cuotas.desvio = margen  # negativo: por encima del objetivo
         return cuotas
@@ -157,6 +157,6 @@ class CeldasFestivasEquipo:
 def resumen_cuotas(cuotas: Cuotas) -> str:
     if cuotas.avisos:
         return " · ".join(cuotas.avisos)
-    return (f"Cuotas 6/6/6 exactas; festivos f={cuotas.festivos}; "
+    return (f"Cuotas 6/6/6/6 exactas; festivos f={cuotas.festivos}; "
             f"LMX l={cuotas.lmx}; horas previstas {cuotas.horas_previstas()} h "
             f"(desvío {cuotas.desvio} h).")

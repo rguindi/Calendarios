@@ -365,7 +365,7 @@ def procesar(parametros: dict) -> Resultado:
 
     bufer = io.BytesIO()
     wb.save(bufer)
-    extra = ("\n\n✔ *Reglas verificadas: cuota 6/6/6, parejas sábado→jueves+5, "
+    extra = ("\n\n✔ *Reglas verificadas: cuota 6/6/6/6, parejas sábado→jueves+5, "
              "descanso de 72 h y horas ≤ objetivo.*"
              if ok_v else "")
     return Resultado(

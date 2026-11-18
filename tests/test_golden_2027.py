@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Golden 2027 (§7/§9.1): la entrada del formulario regenera la asignación
-congelada en `referencia/golden_2027_rev10.json` y cumple los invariantes Rev. 2."""
+congelada en `referencia/golden_2027_rev11.json` y cumple los invariantes Rev. 2."""
 
 import datetime
 import json
@@ -19,7 +19,7 @@ from logica.verificar_libro import verificar_libro            # noqa: E402
 from logica.generador import GeneradorExcel                   # noqa: E402
 from logica.excel_logica import procesar                      # noqa: E402
 
-GOLDEN = json.loads((RAIZ / "referencia" / "golden_2027_rev10.json").read_text())
+GOLDEN = json.loads((RAIZ / "referencia" / "golden_2027_rev11.json").read_text())
 ENTRADA = dict(GOLDEN["entrada"])
 ENTRADA["anio"] = GOLDEN["anio"]
 

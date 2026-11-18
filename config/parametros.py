@@ -56,7 +56,7 @@ CAMPOS_NUMERICOS: list[CampoNumero] = [
         ayuda="Total de enfermeras de la plantilla.",
         minimo=4,
         maximo=999,
-        inicial=10,
+        inicial=11,
     ),
     CampoNumero(
         clave="enfermeras_area",
@@ -64,7 +64,7 @@ CAMPOS_NUMERICOS: list[CampoNumero] = [
         ayuda="Enfermeras asignadas a un área concreta.",
         minimo=1,
         maximo=999,
-        inicial=2,
+        inicial=3,
     ),
     CampoNumero(
         clave="modulos_guardia",
@@ -72,7 +72,7 @@ CAMPOS_NUMERICOS: list[CampoNumero] = [
         ayuda="Número de módulos de guardia a cubrir (1 o 2).",
         minimo=1,
         maximo=2,
-        inicial=1,
+        inicial=2,
     ),
     CampoNumero(
         clave="horas_equipo",
@@ -80,7 +80,7 @@ CAMPOS_NUMERICOS: list[CampoNumero] = [
         ayuda="Horas objetivo para el equipo.",
         minimo=1,
         maximo=2500,
-        inicial=880,
+        inicial=884,
     ),
     CampoNumero(
         clave="horas_area",
@@ -97,6 +97,11 @@ CAMPO_FESTIVOS = CampoFechas(
     etiqueta="Festivos locales",
     ayuda="Se añaden uno a uno con el botón «Añadir festivo».",
 )
+
+# Festivos locales con los que arranca el formulario (mes, día); el año es el
+# que tenga seleccionado el usuario. Nota del 18/11/2026: el calendario de
+# referencia (Zamora) lleva el 25 de mayo y el 8 de septiembre.
+FESTIVOS_INICIALES: tuple[tuple[int, int], ...] = ((5, 25), (9, 8))
 
 
 VALIDACIONES = []  # De momento no hay validaciones desde el front: las hará el back.

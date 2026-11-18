@@ -89,8 +89,11 @@ def _esperado_resumen(cal: Calendario, asign: Asignacion) -> dict[str, dict]:
         for dd in cal.dias:
             if dd.fecha not in fs:
                 continue
-            if dd.festivo:
-                md = (dd.fecha.month, dd.fecha.day)
+            md = (dd.fecha.month, dd.fecha.day)
+            if dd.es_sabado:
+                # R21: un sábado festivo cuenta como sábado (y no en N/P/Q/R)
+                c["S"] += 1
+            elif dd.festivo:
                 if md == (12, 24):
                     c["P_"] += 1       # 24/12: solo columna P (fuera de N)
                 elif md == (12, 31):
@@ -105,8 +108,6 @@ def _esperado_resumen(cal: Calendario, asign: Asignacion) -> dict[str, dict]:
                 wd = dd.weekday
                 if wd <= 4:
                     c["LMXJV"[wd]] += 1
-                elif wd == 5:
-                    c["S"] += 1
                 else:
                     c["D"] += 1
         horas = (17 * (c["L"] + c["M"] + c["X"] + c["J"] + c["V"])

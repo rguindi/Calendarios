@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime
 
 from openpyxl import Workbook
+from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -336,6 +337,22 @@ class GeneradorExcel:
             # fila de nombres de día: fondo blanco (plantilla)
             for col in (c0, _c1, c2):
                 ws.cell(row=FILA_NOMBRES_DIA, column=col).fill = FILL_BLANCO
+        # nota 6 (18/11/2026): la fila 3 del bloque de estadísticas (AR..CG
+        # para la plantilla de 14 profesionales) debe llevar su línea inferior
+        # y la fila 76 (última del cuerpo) también: sin ellas se veía «sin
+        # cuadrícula» el fondo blanco de la cabecera y abierto el pie.
+        if nombres:
+            primera = self._grupo_tripleto(0)[0]
+            ultima = self._grupo_tripleto(len(nombres) - 1)[2]
+            for col in range(primera, ultima + 1):
+                for rr in (FILA_NOMBRES_DIA, FILA_INICIO_RESUMEN - 2):
+                    cc = ws.cell(row=rr, column=col)
+                    b = cc.border
+                    cc.border = Border(
+                        left=b.left if b is not None else None,
+                        right=b.right if b is not None else None,
+                        top=b.top if b is not None else None,
+                        bottom=BORDE_THIN)
         for i, (nombre, _) in enumerate(nombres):
             c0, c1, c2 = self._grupo_tripleto(i)
             # letra combinada 3-en-3, font 20 bold, gris y con caja
@@ -456,7 +473,13 @@ class GeneradorExcel:
                     dias = [self.cal.por_fecha(d) for d in dias_del_mes(self.cal.anio, mes)]
                     col0 = col_de_weekday(dias[0].weekday)
                     for dia in dias:
-                        if dia.weekday != wd or dia.festivo:
+                        # R21: un sábado festivo cuenta como uno de los 6
+                        # sábados (nota 5 del 18/11/2026: el resumen debe
+                        # enseñar 6, no 5). El resto de festivos sigue yendo
+                        # a la columna F para no duplicar horas.
+                        if dia.weekday != wd:
+                            continue
+                        if dia.festivo and wd != 5:
                             continue
                         col = col0 + (dia.fecha.day - 1)
                         partes.append(f"COUNTIF({_rng(col, nf + 1, col, nf + 5)},"
@@ -466,6 +489,7 @@ class GeneradorExcel:
             # festivos (F: todos menos 24/12 y 31/12)
             partes_f = []
             fest_col_l: dict[tuple[int, int], str] = {}
+            fest_sabado: set[tuple[int, int]] = set()
             for mes in range(1, 13):
                 nf = name_fila_bloque(mes)
                 dias = [self.cal.por_fecha(d) for d in dias_del_mes(self.cal.anio, mes)]
@@ -476,7 +500,11 @@ class GeneradorExcel:
                     col = col0 + (dia.fecha.day - 1)
                     fest_col_l[(dia.fecha.month, dia.fecha.day)] = \
                         get_column_letter(col)
-                    if (dia.fecha.month, dia.fecha.day) in ((12, 24), (12, 31)):
+                    if dia.es_sabado:
+                        fest_sabado.add((dia.fecha.month, dia.fecha.day))
+                    # los sábados ya se cuentan en la columna S (R21)
+                    if (dia.fecha.month, dia.fecha.day) in ((12, 24), (12, 31)) \
+                            or dia.es_sabado:
                         continue
                     partes_f.append(f"COUNTIF({_rng(col, nf + 1, col, nf + 5)},"
                                     f"{criterio})")
@@ -487,13 +515,14 @@ class GeneradorExcel:
                     continue
                 clave = md
                 col = fest_col_l.get(md)
-                if col:
+                if col and md not in fest_sabado:
                     nf = name_fila_bloque(md[0])
                     ci = get_column_index(col)
                     ws.cell(row=fila, column=get_column_index(col_l),
                             value=f"=COUNTIF({_rng(ci, nf + 1, ci, nf + 5)},"
                                   f"{criterio})")
                 else:
+                    # si la fecha cae en sábado ya se ha contado en S
                     ws.cell(row=fila, column=get_column_index(col_l), value=0)
                 cc = ws.cell(row=fila, column=get_column_index(col_l))
                 cc.font = FONT_RESUMEN
@@ -513,9 +542,11 @@ class GeneradorExcel:
                 "J": (None, CAJA), "K": (FILL_BLANCO, CAJA),
                 "L": (FILL_FINDISM, CAJA_DER_FIN),
                 "M": (FILL_BLANCO, None),       # espaciadora (plantilla)
-                "N": (FILL_NARANJA, CAJA_IZQ_FIN),
-                "O": (None, CAJA), "P": (FILL_OSCURO, CAJA),
-                "Q": (None, CAJA), "R": (FILL_OSCURO, CAJA_DER_FIN),
+                # nota 6 del 18/11/2026: N, P y R solo se pintan cuando la
+                # celda es > 0 (formato condicional más abajo).
+                "N": (None, CAJA_IZQ_FIN),
+                "O": (None, CAJA), "P": (None, CAJA),
+                "Q": (None, CAJA), "R": (None, CAJA_DER_FIN),
                 "T": (None, CAJA), "U": (None, borde_par),
                 "W": (None, CAJA), "X": (None, borde_par),
             }
@@ -529,6 +560,19 @@ class GeneradorExcel:
                 if borde is not None:
                     cc.border = borde
             fila += 1
+        # nota 6 del 18/11/2026: en las columnas N (festivos), P (24.12) y
+        # R (31.12) el relleno aparece SOLO cuando la celda es mayor que 0;
+        # las filas de datos quedan con fondo normal si el valor es 0.
+        for col_l, color in (("N", NARANJA_FESTIVO),
+                             ("P", NARANJA_FESTIVO_OSCURO),
+                             ("R", NARANJA_FESTIVO_OSCURO)):
+            # en el dxf de formato condicional el color visible es el bgColor:
+            # se fijan fg y bg al mismo tono (si no, Excel pinta negro).
+            ws.conditional_formatting.add(
+                f"{col_l}{cab + 1}:{col_l}{fila - 1}",
+                CellIsRule(operator="greaterThan", formula=["0"],
+                           fill=PatternFill("solid", start_color=color,
+                                            end_color=color)))
         # fila SUMA
         fila_suma = fila + 1
         cs = ws.cell(row=fila_suma, column=COL_RESUMEN_NOMBRE, value="SUMA")

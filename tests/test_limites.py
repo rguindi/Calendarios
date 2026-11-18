@@ -14,8 +14,8 @@ if str(RAIZ) not in sys.path:
 from logica.calendario import Calendario            # noqa: E402
 from logica.solver import categoria_dia, resolver_plan  # noqa: E402
 from logica.validar_resultado import validar_resultado  # noqa: E402
-from logica.verificar_libro import verificar_libro  # noqa: E402
-from logica.generador import GeneradorExcel         # noqa: E402
+from logica.verificar_libro import emular_formula, verificar_libro  # noqa: E402
+from logica.generador import GeneradorExcel, FILA_INICIO_RESUMEN  # noqa: E402
 from logica.excel_logica import procesar, validar   # noqa: E402
 from logica.cuotas import factibilidad              # noqa: E402
 from logica.festivos_precarga import festivos_precargados  # noqa: E402
@@ -364,6 +364,98 @@ class TestFestivosEspeciales(unittest.TestCase):
         self.assertIsNone(validar(base))
         self.assertIn("al menos 4", validar({**base, "enfermeras": 3}))
         self.assertIn("al menos 1", validar({**base, "enfermeras_area": 0}))
+
+
+class TestCuotasIntocables(unittest.TestCase):
+    """Nota 5 (18/11/2026): 6 sábados, 6 domingos, 6 jueves y 6 viernes por
+    enfermera de equipo, incluyendo los festivos que caen en sábado/jueves."""
+
+    def test_6_6_6_6_en_anios_con_festivo_en_sabado_y_jueves(self):
+        # 2027: 1/5 cae en sábado. 2031: 1/5 cae en jueves y una pareja
+        # puede entrar por la reparación (caso D con 5 jueves visto antes).
+        for anio in (2027, 2031):
+            cal = Calendario(anio, festivos_precargados(anio))
+            asign, err, cuotas = resolver_plan(cal, 11, 3, 2, 884, 1460)
+            self.assertEqual(err, "", anio)
+            for nombre, fechas in asign.equipo.items():
+                cont = collections.Counter(
+                    categoria_dia(cal.por_fecha(datetime.date.fromisoformat(f)))
+                    for f in fechas)
+                self.assertEqual((cont["S"], cont["D"], cont["V"], cont["J"]),
+                                 (6, 6, 6, 6),
+                                 f"{anio} {nombre}: "
+                                 f"S/D/V/J={cont['S']}/{cont['D']}/"
+                                 f"{cont['V']}/{cont['J']}")
+
+
+class TestRepartoMensual(unittest.TestCase):
+    """Nota 5 (18/11/2026): el reparto mensual debe ser lo más equitativo
+    posible sin romper ninguna condición dura."""
+
+    def test_meses_equilibrados_caso_cliente(self):
+        cal = Calendario(2027, [datetime.date(2027, 5, 25),
+                                datetime.date(2027, 9, 8)])
+        asign, err, cuotas = resolver_plan(cal, 11, 3, 2, 884, 1460)
+        self.assertEqual(err, "")
+        cuenta = {n: collections.Counter(
+            datetime.date.fromisoformat(f).month for f in fs)
+            for n, fs in asign.equipo.items()}
+        for mes in range(1, 13):
+            valores = [c[mes] for c in cuenta.values()]
+            self.assertLessEqual(max(valores) - min(valores), 2,
+                                 f"mes {mes}: {valores}")
+        ok, msg = validar_resultado(cal, asign, cuotas, 2, 884)
+        self.assertTrue(ok, msg)
+
+
+class TestResumenAnualFormato(unittest.TestCase):
+    """Nota 6 (18/11/2026): sábados festivos en la columna S y relleno de
+    N/P/R solo cuando hay valor; líneas de cuadrícula en las filas 3 y 76."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cal = Calendario(2027, [datetime.date(2027, 5, 1),
+                                    datetime.date(2027, 5, 25),
+                                    datetime.date(2027, 9, 8)])
+        cls.asign, cls.err, cls.cuotas = resolver_plan(
+            cls.cal, 11, 3, 2, 884, 1460)
+        cls.wb = GeneradorExcel(cls.cal, cls.asign, 11, 3,
+                               2).construir()
+        cls.ws = cls.wb.worksheets[0]
+
+    def test_sabado_festivo_cuenta_en_s(self):
+        equipo = set(self.asign.equipo)
+        fila = FILA_INICIO_RESUMEN + 1
+        vistos = 0
+        while True:
+            nombre = self.ws.cell(row=fila, column=2).value
+            if nombre not in equipo:
+                break
+            self.assertEqual(
+                emular_formula(self.ws, self.ws[f"K{fila}"].value or 0), 6,
+                f"{nombre}: la columna S debe mostrar 6 sábados")
+            vistos += 1
+            fila += 1
+        self.assertEqual(vistos, 11)
+
+    def test_relleno_condicional_en_n_p_r(self):
+        rangos = {str(rng.sqref) for rng in
+                  self.ws.conditional_formatting._cf_rules}
+        for col in ("N", "P", "R"):
+            self.assertIn(f"{col}{FILA_INICIO_RESUMEN + 1}:"
+                          f"{col}{FILA_INICIO_RESUMEN + 14}", rangos)
+        # las celdas de datos no llevan relleno fijo (solo el condicional)
+        for fila in range(FILA_INICIO_RESUMEN + 1,
+                          FILA_INICIO_RESUMEN + 15):
+            for col in ("N", "P", "R"):
+                self.assertIsNone(self.ws[f"{col}{fila}"].fill.fill_type)
+
+    def test_cuadricula_filas_3_y_76(self):
+        for fila in (3, 76):
+            for col in range(44, 86):        # AR..CG (14 profesionales)
+                self.assertEqual(
+                    self.ws.cell(row=fila, column=col).border.bottom.style,
+                    "thin", f"{fila}/{col} sin línea inferior")
 
 
 if __name__ == "__main__":
