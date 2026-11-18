@@ -27,6 +27,7 @@ from .calendario import Calendario, Dia
 from .cuotas import Cuotas, calcular_cuotas, factibilidad
 
 LETRAS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+VACIO = "#vacio"        # entidad «Vacío» en el reparto de especiales (R20b)
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +139,12 @@ class Asignacion:
 # ---------------------------------------------------------------------------
 # Solver
 # ---------------------------------------------------------------------------
+
+def _pares_seguidos(fechas: set[datetime.date]) -> int:
+    """Nº de parejas de días consecutivos dentro de un conjunto de fechas."""
+    return sum(1 for f in fechas
+               if f + datetime.timedelta(days=1) in fechas)
+
 
 class Solver:
     def __init__(self, cal: Calendario, n_equipo: int, n_area: int, modulos: int,
@@ -809,49 +816,91 @@ class Solver:
         fs = sorted(fechas)
         return sum(1 for a, b in zip(fs, fs[1:]) if (b - a).days == 2)
 
+    def _fechas_ent(self, e: str) -> set[datetime.date]:
+        """Días de una entidad: sus guardias (enfermera de área) o los días
+        con alguna celda libre («Vacío», que es un área más, R20b)."""
+        if e == VACIO:
+            return {f for f, celdas in self.celdas.items()
+                    if any(c is None for c in celdas)}
+        return self.ar[e].fechas
+
+    def _cuenta_ent(self, e: str) -> int:
+        """Festivos especiales de la entidad: guardias (enfermera) o celdas
+        libres en festivo especial («Vacío»)."""
+        if e == VACIO:
+            return sum(self.libres_en(dd.fecha) for dd in self.cal.dias
+                       if dd.grupo_especial is not None)
+        return self.n_especiales(self.ar[e].fechas)
+
     def _candidatos_swap_especial(
             self, n_hi: str, n_lo: str
     ) -> list[tuple[tuple, datetime.date, datetime.date]]:
-        """Intercambios válidos de un especial de `n_hi` por un día ordinario
-        de `n_lo` con las mismas horas: devuelve (clave, fecha_especial,
-        fecha_ordinaria). No cambia horas ni cobertura; si cambia de
-        categoría exige que el reparto siga siendo proporcional (R18)."""
+        """Intercambios válidos entre dos entidades del área (o «Vacío»):
+        `n_hi` cede un especial `d_s` a `n_lo` y `n_lo` cede un día ordinario
+        `d_o` a `n_hi`, con las MISMAS horas (no cambia la cobertura total).
+        Devuelve (clave, d_s, d_o). Con el «Vacío» la celda libre pasa a la
+        enfermera y viceversa. Si cambia la categoría de una enfermera, el
+        reparto por categorías debe seguir proporcional (R18)."""
         salida = []
-        fechas_lo = self.ar[n_lo].fechas
-        for d_s in sorted(f for f in self.ar[n_hi].fechas
-                          if self.cal.por_fecha(f).grupo_especial):
+        fh = self._fechas_ent(n_hi)
+        fl = self._fechas_ent(n_lo)
+        v_set = self._fechas_ent(VACIO)
+        for d_s in sorted(f for f in fh if self.cal.por_fecha(f).grupo_especial):
             dd_s = self.cal.por_fecha(d_s)
-            for d_o in sorted(fechas_lo):
+            for d_o in sorted(f for f in fl
+                              if self.cal.por_fecha(f).grupo_especial is None):
                 dd_o = self.cal.por_fecha(d_o)
-                if dd_o.grupo_especial is not None or dd_o.horas != dd_s.horas:
+                if dd_o.horas != dd_s.horas:
                     continue
-                if d_o in self.ar[n_hi].fechas or d_s in fechas_lo:
+                if n_hi != VACIO and (d_o in fh or d_o == d_s):
                     continue
-                resto_hi = self.ar[n_hi].fechas - {d_s}
-                if any((d_o + datetime.timedelta(days=k) in resto_hi)
-                       for k in (-1, 1)):
+                if n_lo != VACIO and (d_s in fl or d_s == d_o):
                     continue
-                resto_lo = fechas_lo - {d_o}
-                if any((d_s + datetime.timedelta(days=k) in resto_lo)
-                       for k in (-1, 1)):
-                    continue
+                # noconsecutividad de las enfermeras tras el movimiento
+                if n_hi != VACIO:
+                    resto_hi = fh - {d_s}
+                    if any(d_o + datetime.timedelta(days=k) in resto_hi
+                           for k in (-1, 1)):
+                        continue
+                if n_lo != VACIO:
+                    resto_lo = fl - {d_o}
+                    if any(d_s + datetime.timedelta(days=k) in resto_lo
+                           for k in (-1, 1)):
+                        continue
+                # el «Vacío» no puede quedar con días seguidos
+                # (no se crean parejas NUEVAS de «Vacío» seguidos; si la
+                # bolsa es mayor que la mitad del año, R20b lo hace imposible)
+                if VACIO in (n_hi, n_lo):
+                    if n_hi == VACIO:
+                        perdidos, ganados = {d_s}, {d_o}
+                    else:
+                        perdidos, ganados = {d_o}, {d_s}
+                    v_after = (v_set - perdidos) | ganados
+                    if _pares_seguidos(v_after) > _pares_seguidos(v_set):
+                        continue
                 cat_s = categoria_dia(dd_s)
                 cat_o = categoria_dia(dd_o)
                 cambio_cat = 0 if cat_s == cat_o else 1
                 if cambio_cat:
                     conts = {m: dict(self.ar[m].cont) for m in self.area}
-                    conts[n_hi][cat_s] -= 1
-                    conts[n_hi][cat_o] += 1
-                    conts[n_lo][cat_o] -= 1
-                    conts[n_lo][cat_s] += 1
+                    if n_hi != VACIO:
+                        conts[n_hi][cat_s] -= 1
+                        conts[n_hi][cat_o] += 1
+                    if n_lo != VACIO:
+                        conts[n_lo][cat_o] -= 1
+                        conts[n_lo][cat_s] += 1
                     if not reparto_proporcional(conts):
                         continue
-                reps = (self._repes_grupo(resto_hi | {d_o})
-                        + self._repes_grupo(resto_lo | {d_s}))
-                api_antes = (self._apiñamiento_de(self.ar[n_hi].fechas)
-                             + self._apiñamiento_de(fechas_lo))
-                api_despues = (self._apiñamiento_de(resto_hi | {d_o})
-                               + self._apiñamiento_de(resto_lo | {d_s}))
+                reps = 0
+                api_antes = api_despues = 0
+                if n_hi != VACIO:
+                    reps += self._repes_grupo(resto_hi | {d_o})
+                    api_antes += self._apiñamiento_de(fh)
+                    api_despues += self._apiñamiento_de(resto_hi | {d_o})
+                if n_lo != VACIO:
+                    reps += self._repes_grupo(resto_lo | {d_s})
+                    api_antes += self._apiñamiento_de(fl)
+                    api_despues += self._apiñamiento_de(resto_lo | {d_s})
                 clave = (reps, cambio_cat,
                          max(0, api_despues - api_antes),
                          abs((d_s - d_o).days), d_s, n_lo)
@@ -860,32 +909,35 @@ class Solver:
 
     def _aplicar_swap_especial(self, n_hi: str, d_s: datetime.date,
                                n_lo: str, d_o: datetime.date) -> None:
-        self._quitar_guardia(n_hi, d_s)
-        self._quitar_guardia(n_lo, d_o)
-        self.put("ar", n_lo, d_s)
-        self.put("ar", n_hi, d_o)
+        if n_hi != VACIO:
+            self._quitar_guardia(n_hi, d_s)
+        if n_lo != VACIO:
+            self._quitar_guardia(n_lo, d_o)
+            self.put("ar", n_lo, d_s)
+        if n_hi != VACIO:
+            self.put("ar", n_hi, d_o)
 
     def _buscar_equilibrio_especiales(self, profundidad: int,
                                       camino: set[tuple]) -> bool:
         """Búsqueda en profundidad de intercambios que igualen los especiales
-        del área. `profundidad` permite cadenas de 2-3 pasos (p. ej. la
-        enfermera con 2 no puede ceder directamente a la de 0 por
-        noconsecutividad, pero sí a la de 1, que luego cede a la de 0)."""
-        cuentas = {n: self.n_especiales(self.ar[n].fechas) for n in self.area}
+        del área y del «Vacío». `profundidad` permite cadenas de 2-3 pasos
+        (p. ej. una enfermera con 2 no puede ceder directamente a una con 0
+        por noconsecutividad, pero sí a otra con 1, que luego cede)."""
+        entidades = list(self.area) + [VACIO]
+        cuentas = {e: self._cuenta_ent(e) for e in entidades}
         if max(cuentas.values()) - min(cuentas.values()) <= 1:
             return True
         if profundidad == 0:
             return False
-        firma = tuple(cuentas[n] for n in self.area)
+        firma = tuple(cuentas[e] for e in entidades)
         if firma in camino:
             return False
         camino = camino | {firma}
-        total = sum(cuentas.values())
-        media = total / len(self.area)
+        media = sum(cuentas.values()) / len(entidades)
         movimientos = []
-        for n_hi in self.area:
-            for n_lo in self.area:
-                if cuentas[n_hi] <= cuentas[n_lo]:
+        for n_hi in entidades:
+            for n_lo in entidades:
+                if n_hi == n_lo or cuentas[n_hi] <= cuentas[n_lo]:
                     continue
                 for clave, d_s, d_o in self._candidatos_swap_especial(n_hi, n_lo):
                     nuevas = dict(cuentas)
@@ -906,20 +958,20 @@ class Solver:
         return False
 
     def _equilibrar_especiales_area(self) -> None:
-        """Post-optimización (nota del 18/11/2026, caso 840 h): garantiza que
-        los festivos especiales del área queden lo más repartidos posible
-        (2/2/2 con 6 celdas y 3 enfermeras), aunque el voraz o la cesión de
-        especiales a la bolsa hayan dejado 3/2/1.
+        """Post-optimización (nota del 18/11/2026, caso 840 h): reparte los
+        festivos especiales del área lo más equitativamente posible (2/2/2
+        con 6 celdas y 3 enfermeras) y, según R20b, el «Vacío» cuenta como
+        una entidad más: recibe su parte de especiales.
 
-        Intercambia un especial de una enfermera por un día ORDINARIO de otra,
-        con las MISMAS horas: no cambia horas, cobertura ni bolsa. Si cambia
-        de categoría exige que el reparto por categorías siga proporcional
-        (R18). Comprueba la noconsecutividad y prefiere no crear repeticiones
-        de grupo (R12d) ni guardias apretadas. Si el intercambio directo no es
-        posible, prueba cadenas cortas de 2-3 intercambios."""
+        Intercambia un especial de una entidad por un día ORDINARIO de otra,
+        con las MISMAS horas: no cambia horas ni la cobertura total. Si cambia
+        de categoría una enfermera, exige que el reparto por categorías siga
+        proporcional (R18). Comprueba la noconsecutividad y que el «Vacío» no
+        quede con días seguidos. Si el intercambio directo no es posible,
+        prueba cadenas cortas de 2-3 intercambios."""
         if not self.area:
             return
-        self._buscar_equilibrio_especiales(min(3, len(self.area)), set())
+        self._buscar_equilibrio_especiales(min(3, len(self.area) + 1), set())
 
     def _apiñamiento_area(self) -> int:
         """Nº de parejas de guardias del área separadas solo 2 días (un solo

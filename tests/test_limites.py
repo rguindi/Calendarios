@@ -63,7 +63,12 @@ class TestRepartoEspecialesArea(unittest.TestCase):
                       if cal.por_fecha(datetime.date.fromisoformat(f))
                       .grupo_especial)
                   for fs in asign.area.values()]
-        self.assertEqual(sorted(cuenta), [2, 2, 2])
+        vacio = sum(1 for b in asign.bolsa
+                    if cal.por_fecha(datetime.date.fromisoformat(b["fecha"]))
+                    .grupo_especial)
+        # R20b: el «Vacío» es un área más → 6 especiales entre 4 entidades
+        self.assertEqual(sorted(cuenta + [vacio]), [1, 1, 2, 2])
+        self.assertGreaterEqual(vacio, 1)
         ok, fallos = _resuelto(cal, asign, err, cuotas, 2, 840)
         self.assertTrue(ok)
         self.assertEqual(fallos, [])
