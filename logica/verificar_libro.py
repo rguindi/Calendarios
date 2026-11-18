@@ -90,8 +90,15 @@ def _esperado_resumen(cal: Calendario, asign: Asignacion) -> dict[str, dict]:
             if dd.fecha not in fs:
                 continue
             md = (dd.fecha.month, dd.fecha.day)
+            # O (01.01) y Q (25.12) son informativas y NO suman en T/W: se
+            # cuentan siempre, también si la fecha cae en sábado (nota del
+            # 18/11/2026). El resto del resumen mantiene el quirk R21.
+            if dd.festivo and md == (1, 1):
+                c["O_"] += 1
+            elif dd.festivo and md == (12, 25):
+                c["Q_"] += 1
             if dd.es_sabado:
-                # R21: un sábado festivo cuenta como sábado (y no en N/P/Q/R)
+                # R21: un sábado festivo cuenta como sábado (y no en N/P/R)
                 c["S"] += 1
             elif dd.festivo:
                 if md == (12, 24):
@@ -100,10 +107,6 @@ def _esperado_resumen(cal: Calendario, asign: Asignacion) -> dict[str, dict]:
                     c["R_"] += 1       # 31/12: solo columna R (fuera de N)
                 else:
                     c["NF"] += 1       # N = festivos menos 24/12 y 31/12
-                    if md == (1, 1):
-                        c["O_"] += 1
-                    elif md == (12, 25):
-                        c["Q_"] += 1
             else:
                 wd = dd.weekday
                 if wd <= 4:

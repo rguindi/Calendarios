@@ -53,9 +53,13 @@ El calendario se genera para **cualquier año**.
   hace uno, de Navidad o de Semana Santa, ya no hace otro. Solo cuando es
   **matemáticamente imposible** (más celdas de especial para el equipo que letras
   disponibles) repetirá una — y será la que menos especiales tenga.
-- **R12d.** En el **área** (y en el «Vacío», que es un área más) el límite es por grupo:
-  si una enfermera acaba haciendo **dos** especiales, serán **uno de Navidad y otro de
-  Semana Santa**, nunca dos del mismo grupo (salvo imposibilidad matemática).
+- **R12d.** En el **área** (y en el «Vacío», que es un área más) el número total de
+  especiales se reparte **lo más equilibrado posible** entre las enfermeras (por ejemplo,
+  6 celdas entre 3 enfermeras → **2/2/2**). Además, si una enfermera acaba con **dos**
+  especiales, se procura que sean **uno de Navidad y otro de Semana Santa**; cuando es
+  **matemáticamente imposible** (por ejemplo, 4 Navidades y 2 Semanas Santas entre 3
+  enfermeras), una repetirá grupo, pero **nunca se acumulan tres especiales en una y uno
+  en otra**.
 
 ---
 
@@ -135,13 +139,16 @@ El calendario se genera para **cualquier año**.
 
 - **R23.** **Hoja principal**: calendario del año completo (12 meses), con las letras del
   equipo en su fila y el personal de área en la suya. Los festivos y las celdas de la bolsa
-  de horas («Vacío») se distinguen visualmente del resto.
+  de horas («Vacío») se distinguen visualmente del resto y hay una **leyenda de colores**
+  (sábado/domingo, festivo, festivo especial y «Vacío»).
 - **R24.** **Estadísticas mensuales** por enfermera (horas laborables / horas de fin de
   semana y festivos / total) y **resumen anual**: lunes a domingo, festivos, horas y número
   de guardias.
 - **R25.** **Una hoja por enfermera**: su calendario del año resumido (solo con sus
   guardias) y el resumen de sus horas, festivos trabajados, etc.
 - **R26.** Título del calendario con el número de profesionales y el año elegido.
+- **R27.** El archivo descargado se nombra con los datos del formulario:
+  **`<nº>EAP-<nº>AREA-<año>.xlsx`** (por ejemplo, `12EAP-4AREA-2027.xlsx`).
 
 ---
 

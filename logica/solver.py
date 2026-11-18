@@ -715,10 +715,23 @@ class Solver:
         # y los «Vacío» heredan ese reparto en todos los meses.
         orden = self._orden_espaciado(dias)
         # los festivos especiales van primero: son pocos y el equilibrio
-        # entre áreas depende de asignarlos antes de que se bloqueen
-        orden.sort(key=lambda dd: dd.grupo_especial is None)
-        ordenes = [orden, self._orden_espaciado(dias),
-                   sorted(dias, key=lambda d: d.fecha)]
+        # entre áreas depende de asignarlos antes de que se bloqueen.
+        # Nota del 18/11/2026 (caso 840 h): en orden de razón áurea los
+        # especiales se procesaban salteados (1/1, 25/12, 25/3, 24/12…) y
+        # el voraz podía dar 3 especiales a un área y 1 a otra. Se procesan
+        # en orden CRONOLÓGICO: el mínimo de especiales por enfermera que ya
+        # aplica `_pasada_area` mantiene el reparto 2/2/2 (o lo más parecido
+        # que permitan las noconsecutividades).
+        especiales = sorted((dd for dd in orden if dd.grupo_especial is not None),
+                            key=lambda dd: dd.fecha)
+        orden = especiales + [dd for dd in orden
+                              if dd.grupo_especial is None]
+        # el segundo intento repite la prioridad cronológica de especiales
+        orden2 = self._orden_espaciado(dias)
+        orden2 = (sorted((dd for dd in orden2 if dd.grupo_especial is not None),
+                         key=lambda dd: dd.fecha)
+                  + [dd for dd in orden2 if dd.grupo_especial is None])
+        ordenes = [orden, orden2, sorted(dias, key=lambda d: d.fecha)]
         pend = f_total - cubiertas_sonda          # celdas que quedará sin cubrir
         mejor = None                              # ((pares, bolsa, desvío, dispersión), instantánea)
         for _ in range(3):
@@ -739,7 +752,8 @@ class Solver:
                 # pares de bolsa, con MENOS guardias de área apretadas (un solo
                 # día de descanso) y la bolsa más uniformemente repartida
                 clave = (self._fallos_proporcional(), self._pares_bolsa(),
-                         bolsa, self._apiñamiento_area(),
+                         bolsa, self._desbalance_especiales_area(),
+                         self._apiñamiento_area(),
                          self._dispersion_bolsa())
                 if mejor_intento is None or clave < mejor_intento[0]:
                     mejor_intento = (clave, self._snapshot())
@@ -756,6 +770,7 @@ class Solver:
         self._ceder_especiales_a_bolsa()     # su parte de especiales al «Vacío»
         self._nivelar_parte_bolsa()          # la parte del «Vacío» por categorías
         self._equilibrar_vacio()             # y su reparto entre meses
+        self._equilibrar_especiales_area()   # reparto justo de especiales del área
 
     def _fallos_proporcional(self) -> int:
         """Nº de categorías con reparto DESPROPORCIONADO entre las enfermeras
@@ -770,6 +785,141 @@ class Solver:
             if max(valores) >= 8 and min(valores) * 10 < max(valores) * 7:
                 fallos += 1
         return fallos
+
+    def _desbalance_especiales_area(self) -> int:
+        """Diferencia entre el área con más y con menos festivos especiales
+        (nota del 18/11/2026). Con 6 celdas y 3 enfermeras el reparto justo
+        es 2/2/2; si las noconsecutividades lo impiden, el menor desbalance
+        posible. Se usa para desempatar los intentos de `rellenar_area`."""
+        if not self.ar:
+            return 0
+        valores = [self.n_especiales(st.fechas) for st in self.ar.values()]
+        return max(valores) - min(valores)
+
+    def _repes_grupo(self, fechas: set[datetime.date]) -> int:
+        """Nº de especiales «repetidos» de un mismo grupo (R12d). Con 4
+        Navidades y 2 Semana Santa entre 3 áreas, alguien tiene que repetir
+        grupo; se minimiza cuántos."""
+        cuenta = collections.Counter(
+            self.cal.por_fecha(f).grupo_especial for f in fechas
+            if self.cal.por_fecha(f).grupo_especial is not None)
+        return sum(max(0, v - 1) for v in cuenta.values())
+
+    def _apiñamiento_de(self, fechas: set[datetime.date]) -> int:
+        fs = sorted(fechas)
+        return sum(1 for a, b in zip(fs, fs[1:]) if (b - a).days == 2)
+
+    def _candidatos_swap_especial(
+            self, n_hi: str, n_lo: str
+    ) -> list[tuple[tuple, datetime.date, datetime.date]]:
+        """Intercambios válidos de un especial de `n_hi` por un día ordinario
+        de `n_lo` con las mismas horas: devuelve (clave, fecha_especial,
+        fecha_ordinaria). No cambia horas ni cobertura; si cambia de
+        categoría exige que el reparto siga siendo proporcional (R18)."""
+        salida = []
+        fechas_lo = self.ar[n_lo].fechas
+        for d_s in sorted(f for f in self.ar[n_hi].fechas
+                          if self.cal.por_fecha(f).grupo_especial):
+            dd_s = self.cal.por_fecha(d_s)
+            for d_o in sorted(fechas_lo):
+                dd_o = self.cal.por_fecha(d_o)
+                if dd_o.grupo_especial is not None or dd_o.horas != dd_s.horas:
+                    continue
+                if d_o in self.ar[n_hi].fechas or d_s in fechas_lo:
+                    continue
+                resto_hi = self.ar[n_hi].fechas - {d_s}
+                if any((d_o + datetime.timedelta(days=k) in resto_hi)
+                       for k in (-1, 1)):
+                    continue
+                resto_lo = fechas_lo - {d_o}
+                if any((d_s + datetime.timedelta(days=k) in resto_lo)
+                       for k in (-1, 1)):
+                    continue
+                cat_s = categoria_dia(dd_s)
+                cat_o = categoria_dia(dd_o)
+                cambio_cat = 0 if cat_s == cat_o else 1
+                if cambio_cat:
+                    conts = {m: dict(self.ar[m].cont) for m in self.area}
+                    conts[n_hi][cat_s] -= 1
+                    conts[n_hi][cat_o] += 1
+                    conts[n_lo][cat_o] -= 1
+                    conts[n_lo][cat_s] += 1
+                    if not reparto_proporcional(conts):
+                        continue
+                reps = (self._repes_grupo(resto_hi | {d_o})
+                        + self._repes_grupo(resto_lo | {d_s}))
+                api_antes = (self._apiñamiento_de(self.ar[n_hi].fechas)
+                             + self._apiñamiento_de(fechas_lo))
+                api_despues = (self._apiñamiento_de(resto_hi | {d_o})
+                               + self._apiñamiento_de(resto_lo | {d_s}))
+                clave = (reps, cambio_cat,
+                         max(0, api_despues - api_antes),
+                         abs((d_s - d_o).days), d_s, n_lo)
+                salida.append((clave, d_s, d_o))
+        return salida
+
+    def _aplicar_swap_especial(self, n_hi: str, d_s: datetime.date,
+                               n_lo: str, d_o: datetime.date) -> None:
+        self._quitar_guardia(n_hi, d_s)
+        self._quitar_guardia(n_lo, d_o)
+        self.put("ar", n_lo, d_s)
+        self.put("ar", n_hi, d_o)
+
+    def _buscar_equilibrio_especiales(self, profundidad: int,
+                                      camino: set[tuple]) -> bool:
+        """Búsqueda en profundidad de intercambios que igualen los especiales
+        del área. `profundidad` permite cadenas de 2-3 pasos (p. ej. la
+        enfermera con 2 no puede ceder directamente a la de 0 por
+        noconsecutividad, pero sí a la de 1, que luego cede a la de 0)."""
+        cuentas = {n: self.n_especiales(self.ar[n].fechas) for n in self.area}
+        if max(cuentas.values()) - min(cuentas.values()) <= 1:
+            return True
+        if profundidad == 0:
+            return False
+        firma = tuple(cuentas[n] for n in self.area)
+        if firma in camino:
+            return False
+        camino = camino | {firma}
+        total = sum(cuentas.values())
+        media = total / len(self.area)
+        movimientos = []
+        for n_hi in self.area:
+            for n_lo in self.area:
+                if cuentas[n_hi] <= cuentas[n_lo]:
+                    continue
+                for clave, d_s, d_o in self._candidatos_swap_especial(n_hi, n_lo):
+                    nuevas = dict(cuentas)
+                    nuevas[n_hi] -= 1
+                    nuevas[n_lo] += 1
+                    if max(nuevas.values()) > max(cuentas.values()):
+                        continue
+                    potencial = sum((v - media) ** 2 for v in nuevas.values())
+                    movimientos.append((potencial, clave,
+                                        n_hi, d_s, n_lo, d_o))
+        movimientos.sort(key=lambda t: (t[0], t[1]))
+        for _, _, n_hi, d_s, n_lo, d_o in movimientos[:60]:
+            snap = self._snapshot()
+            self._aplicar_swap_especial(n_hi, d_s, n_lo, d_o)
+            if self._buscar_equilibrio_especiales(profundidad - 1, camino):
+                return True
+            self._restaurar(snap)
+        return False
+
+    def _equilibrar_especiales_area(self) -> None:
+        """Post-optimización (nota del 18/11/2026, caso 840 h): garantiza que
+        los festivos especiales del área queden lo más repartidos posible
+        (2/2/2 con 6 celdas y 3 enfermeras), aunque el voraz o la cesión de
+        especiales a la bolsa hayan dejado 3/2/1.
+
+        Intercambia un especial de una enfermera por un día ORDINARIO de otra,
+        con las MISMAS horas: no cambia horas, cobertura ni bolsa. Si cambia
+        de categoría exige que el reparto por categorías siga proporcional
+        (R18). Comprueba la noconsecutividad y prefiere no crear repeticiones
+        de grupo (R12d) ni guardias apretadas. Si el intercambio directo no es
+        posible, prueba cadenas cortas de 2-3 intercambios."""
+        if not self.area:
+            return
+        self._buscar_equilibrio_especiales(min(3, len(self.area)), set())
 
     def _apiñamiento_area(self) -> int:
         """Nº de parejas de guardias del área separadas solo 2 días (un solo

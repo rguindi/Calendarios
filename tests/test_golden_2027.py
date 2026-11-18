@@ -16,7 +16,7 @@ from logica.calendario import Calendario                      # noqa: E402
 from logica.solver import resolver_plan                       # noqa: E402
 from logica.validar_resultado import validar_resultado        # noqa: E402
 from logica.verificar_libro import verificar_libro            # noqa: E402
-from logica.generador import GeneradorExcel                   # noqa: E402
+from logica.generador import GeneradorExcel, FILA_INICIO_RESUMEN  # noqa: E402
 from logica.excel_logica import procesar                      # noqa: E402
 
 GOLDEN = json.loads((RAIZ / "referencia" / "golden_2027_rev11.json").read_text())
@@ -114,12 +114,36 @@ class TestGolden2027(unittest.TestCase):
                                   ENTRADA["modulos_guardia"])
         self.assertEqual(errores, [])
 
+    def test_resumen_q_formulas_merges_y_leyenda(self):
+        """Nota del 18/11/2026: Q (25.12, sábado en 2027) debe llevar
+        fórmula igual que O; T:U y W:X van combinadas en todas las filas del
+        resumen; y hay una leyenda de colores."""
+        wb = GeneradorExcel(self.cal, self.asign, ENTRADA["enfermeras"],
+                            ENTRADA["enfermeras_area"],
+                            ENTRADA["modulos_guardia"]).construir()
+        ws = wb.worksheets[0]
+        filas = len(self.asign.equipo) + len(self.asign.area)
+        ultima = FILA_INICIO_RESUMEN + filas
+        suma = ultima + 2
+        for rr in range(FILA_INICIO_RESUMEN + 1, ultima + 1):
+            self.assertTrue(str(ws[f"Q{rr}"].value).startswith("=COUNTIF("),
+                            f"Q{rr} sin fórmula: {ws[f'Q{rr}'].value!r}")
+            self.assertTrue(str(ws[f"O{rr}"].value).startswith("=COUNTIF("),
+                            f"O{rr} sin fórmula: {ws[f'O{rr}'].value!r}")
+        rangos = {str(m) for m in ws.merged_cells.ranges}
+        for rr in list(range(FILA_INICIO_RESUMEN + 1, ultima + 1)) + [suma]:
+            self.assertIn(f"T{rr}:U{rr}", rangos)
+            self.assertIn(f"W{rr}:X{rr}", rangos)
+        self.assertEqual(ws.cell(row=suma + 2, column=3).value, "LEYENDA")
+        self.assertEqual(ws.cell(row=suma + 3, column=2).fill.fill_type,
+                         "solid")
+
     # --- end-to-end del contrato §11 -----------------------------------------
     def test_procesar_end_to_end(self):
         r = procesar(ENTRADA)
         self.assertTrue(r.ok, r.mensaje)
         self.assertIsNotNone(r.contenido)
-        self.assertEqual(r.archivo, "Calendario 2027.xlsx")
+        self.assertEqual(r.archivo, "11EAP-3AREA-2027.xlsx")
         self.assertIn("880", r.mensaje)
         self.assertIn("sin cubrir", r.mensaje.lower())
 

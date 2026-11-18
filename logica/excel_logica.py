@@ -374,5 +374,5 @@ def procesar(parametros: dict) -> Resultado:
                          n_oficiales=n_oficiales, n_propios=n_propios) + extra
                 + f"\n\n*v{APP_VERSION}*",
         contenido=bufer.getvalue(),
-        archivo=f"Calendario {anio}.xlsx",
+        archivo=f"{n_eq}EAP-{n_ar}AREA-{anio}.xlsx",
     )

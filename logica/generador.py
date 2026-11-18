@@ -515,7 +515,12 @@ class GeneradorExcel:
                     continue
                 clave = md
                 col = fest_col_l.get(md)
-                if col and md not in fest_sabado:
+                # nota del 18/11/2026: O (01.01) y Q (25.12) son
+                # INFORMATIVAS y NO suman en T/W, así que llevan fórmula
+                # SIEMPRE, también cuando la fecha cae en sábado (R21 ya la
+                # cuenta en la columna S). P (24.12) y R (31.12) sí suman en
+                # T/W: si caen en sábado se dejan a 0 para no duplicar.
+                if col and (col_l in ("O", "Q") or md not in fest_sabado):
                     nf = name_fila_bloque(md[0])
                     ci = get_column_index(col)
                     ws.cell(row=fila, column=get_column_index(col_l),
@@ -598,6 +603,36 @@ class GeneradorExcel:
                     top=BORDE_MED, bottom=BORDE_MED)
             else:                           # T, W
                 cc.border = CAJA
+
+        # nota del 18/11/2026: el modelo combina T:U y W:X en TODAS las filas
+        # del resumen (datos y SUMA), no solo en la cabecera. Se hace al final,
+        # con los bordes ya puestos.
+        for rr in range(cab + 1, fila_suma + 1):
+            ws.merge_cells(start_row=rr, start_column=get_column_index("T"),
+                           end_row=rr, end_column=get_column_index("U"))
+            ws.merge_cells(start_row=rr, start_column=get_column_index("W"),
+                           end_row=rr, end_column=get_column_index("X"))
+
+        # nota del 18/11/2026: leyenda de colores pequeña, debajo del resumen
+        # (no toca la maqueta E–AN ni las filas 1–3).
+        fila_ley = fila_suma + 2
+        ws.cell(row=fila_ley, column=3, value="LEYENDA").font = Font(
+            name="Calibri", size=9, bold=True)
+        leyenda = (
+            (GRIS_FINDISM, "Sábado / domingo"),
+            (NARANJA_FESTIVO, "Festivo"),
+            (NARANJA_FESTIVO_OSCURO, "Festivo especial"),
+            (MORADO_BOLSA, "Vacío (bolsa)"),
+        )
+        for k, (color, texto) in enumerate(leyenda, start=1):
+            muestra = ws.cell(row=fila_ley + k, column=2)
+            muestra.fill = PatternFill("solid", start_color=color,
+                                       end_color=color)
+            muestra.border = CAJA
+            etiqueta = ws.cell(row=fila_ley + k, column=3, value=texto)
+            etiqueta.font = Font(name="Calibri", size=9)
+            etiqueta.alignment = Alignment(horizontal="left",
+                                           vertical="center")
 
     # ------------------------------------------------------------------
     def _anchos(self) -> None:

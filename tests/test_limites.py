@@ -18,7 +18,7 @@ from logica.verificar_libro import emular_formula, verificar_libro  # noqa: E402
 from logica.generador import GeneradorExcel, FILA_INICIO_RESUMEN  # noqa: E402
 from logica.excel_logica import procesar, validar   # noqa: E402
 from logica.cuotas import factibilidad              # noqa: E402
-from logica.festivos_precarga import festivos_precargados  # noqa: E402
+from logica.festivos_precarga import festivos_precargados, mezclar  # noqa: E402
 
 
 def run(anio, fest, n_eq, n_ar, mod, he):
@@ -47,6 +47,26 @@ class TestBisiesto(unittest.TestCase):
         celdas = (sum(len(x) for x in asign.equipo.values())
                   + sum(len(x) for x in asign.area.values()) + len(asign.bolsa))
         self.assertEqual(celdas, dias_anio * 2)
+
+
+class TestRepartoEspecialesArea(unittest.TestCase):
+    """Nota del 18/11/2026: el caso 11 EAP · 3 área · 840 h repartía los
+    especiales 3/2/1 (R2 con 3 y R1 con 1). Debe quedar 2/2/2."""
+
+    def test_caso_840_reparto_2_2_2(self):
+        fest, _, _ = mezclar([datetime.date(2027, 5, 25),
+                              datetime.date(2027, 9, 8)], 2027)
+        cal = Calendario(2027, fest)
+        asign, err, cuotas = resolver_plan(cal, 11, 3, 2, 840, 1460)
+        self.assertEqual(err, "")
+        cuenta = [sum(1 for f in fs
+                      if cal.por_fecha(datetime.date.fromisoformat(f))
+                      .grupo_especial)
+                  for fs in asign.area.values()]
+        self.assertEqual(sorted(cuenta), [2, 2, 2])
+        ok, fallos = _resuelto(cal, asign, err, cuotas, 2, 840)
+        self.assertTrue(ok)
+        self.assertEqual(fallos, [])
 
 
 class TestFestivos(unittest.TestCase):
