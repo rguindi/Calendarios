@@ -9,4 +9,4 @@ y no una copia servida desde la caché.
 REGLA: cualquier cambio de código debe subir la versión (p. ej. 1.1 → 1.2).
 """
 
-APP_VERSION = "1.11"
+APP_VERSION = "1.12"

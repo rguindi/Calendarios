@@ -43,6 +43,8 @@ class TestBisiesto(unittest.TestCase):
         ok, fallos = _resuelto(cal, asign, err, cuotas, 2, 850)
         self.assertTrue(ok)
         self.assertEqual(fallos, [])
+        _, msg = validar_resultado(cal, asign, cuotas, 2, 850)
+        self.assertIn("AVISO R28", msg)
         dias_anio = 366
         celdas = (sum(len(x) for x in asign.equipo.values())
                   + sum(len(x) for x in asign.area.values()) + len(asign.bolsa))

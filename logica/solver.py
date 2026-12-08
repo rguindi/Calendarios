@@ -146,6 +146,18 @@ def _pares_seguidos(fechas: set[datetime.date]) -> int:
                if f + datetime.timedelta(days=1) in fechas)
 
 
+def findes_del_mes(anio: int, mes: int) -> list[frozenset[datetime.date]]:
+    """R28: los viernes-sábado-domingo cuyos tres días caen en el mes."""
+    salida = []
+    d = datetime.date(anio, mes, 1)
+    while d.month == mes:
+        trio = [d + datetime.timedelta(days=k) for k in range(3)]
+        if d.weekday() == 4 and trio[-1].month == mes:
+            salida.append(frozenset(trio))
+        d += datetime.timedelta(days=1)
+    return salida
+
+
 class Solver:
     def __init__(self, cal: Calendario, n_equipo: int, n_area: int, modulos: int,
                  horas_equipo: int, cuotas: Cuotas, horas_area: int = 0):
@@ -174,6 +186,7 @@ class Solver:
         # celdas por fecha: lista de `modulos` casillas None ('eq', n) / ('ar', n)
         self.celdas: dict[datetime.date, list[tuple[str, str] | None]] = {
             dd.fecha: [None] * modulos for dd in cal.dias}
+        self.finde = {m: findes_del_mes(cal.anio, m) for m in range(1, 13)}
 
     # -- registro ----------------------------------------------------------
     def put(self, grupo: str, nombre: str, fecha: datetime.date) -> None:
@@ -778,6 +791,65 @@ class Solver:
         self._nivelar_parte_bolsa()          # la parte del «Vacío» por categorías
         self._equilibrar_vacio()             # y su reparto entre meses
         self._equilibrar_especiales_area()   # reparto justo de especiales del área
+        self._reparar_finde_area()           # R28: fin de semana libre cada mes
+
+    def _deficit_finde(self, fechas: set[datetime.date]) -> int:
+        """R28: meses sin viernes-sábado-domingo libre, medido como guardias
+        que faltan para liberar el mejor fin de semana de cada mes."""
+        return sum(min(len(fechas & t) for t in self.finde[m])
+                   for m in range(1, 13))
+
+    def _reparar_finde_area(self) -> None:
+        """R28: cada enfermera de área tiene un viernes, sábado y domingo
+        libres (dentro del mes) en cada mes. Intercambia una guardia de una
+        enfermera de área por otra de otra enfermera de área de la MISMA
+        categoría y del mismo grupo de especial: no cambian horas, cuotas por
+        categoría, especiales por enfermera ni la bolsa; solo se mueve el
+        calendario. Cada intercambio debe reducir el déficit total y no crear
+        días seguidos."""
+        while True:
+            defi = {n: self._deficit_finde(self.ar[n].fechas) for n in self.area}
+            if not any(defi.values()):
+                return
+            mejor = None
+            for n in self.area:
+                if not defi[n]:
+                    continue
+                for g in sorted(self.ar[n].fechas):
+                    dg = self.cal.por_fecha(g)
+                    for y in self.area:
+                        if y == n:
+                            continue
+                        for d in sorted(self.ar[y].fechas):
+                            dd = self.cal.por_fecha(d)
+                            if (categoria_dia(dd) != categoria_dia(dg)
+                                    or dd.grupo_especial != dg.grupo_especial):
+                                continue
+                            if d in self.ar[n].fechas or g in self.ar[y].fechas:
+                                continue
+                            nuevo_n = (self.ar[n].fechas - {g}) | {d}
+                            nuevo_y = (self.ar[y].fechas - {d}) | {g}
+                            if _pares_seguidos(nuevo_n) or _pares_seguidos(nuevo_y):
+                                continue
+                            delta = ((defi[n] + defi[y])
+                                     - (self._deficit_finde(nuevo_n)
+                                        + self._deficit_finde(nuevo_y)))
+                            if delta <= 0:
+                                continue
+                            api = (self._apiñamiento_de(nuevo_n)
+                                   + self._apiñamiento_de(nuevo_y)
+                                   - self._apiñamiento_de(self.ar[n].fechas)
+                                   - self._apiñamiento_de(self.ar[y].fechas))
+                            clave = (-delta, api, g, d, n, y)
+                            if mejor is None or clave < mejor:
+                                mejor = clave
+            if mejor is None:
+                return                    # sin intercambio que mejore: se informa
+            _, _, g, d, n, y = mejor
+            self._quitar_guardia(n, g)
+            self._quitar_guardia(y, d)
+            self.put("ar", n, d)
+            self.put("ar", y, g)
 
     def _fallos_proporcional(self) -> int:
         """Nº de categorías con reparto DESPROPORCIONADO entre las enfermeras

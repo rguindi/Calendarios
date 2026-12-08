@@ -23,7 +23,7 @@ import datetime
 
 from .calendario import Calendario
 from .cuotas import Cuotas
-from .solver import Asignacion, Estado, reparto_proporcional
+from .solver import Asignacion, Estado, findes_del_mes, reparto_proporcional
 
 
 def _violacion_72h(fs: set[datetime.date], f: datetime.date) -> list[str]:
@@ -134,6 +134,14 @@ def validar_resultado(cal: Calendario, asign: Asignacion, cuotas: Cuotas,
                 fallos.append(f"área: reparto desproporcionado de {clave} "
                               f"({min(valores)}–{max(valores)})")
 
+    # --- R28 (aviso): cada enfermera de área, un V-S-D libre al mes ---------------
+    avisos_finde = []
+    for n, fs in ar_n.items():
+        for m in range(1, 13):
+            if not any(not (fs & t) for t in findes_del_mes(cal.anio, m)):
+                avisos_finde.append(f"{n} sin fin de semana libre (V-S-D) en "
+                                    f"el mes {m:02d}/{cal.anio}")
+
     # --- descanso de 72 h (D11) --------------------------------------------------
     for n, fs in eq_n.items():
         for f in fs:
@@ -158,6 +166,8 @@ def validar_resultado(cal: Calendario, asign: Asignacion, cuotas: Cuotas,
         partes.append(f"área: {min(horas_ar.values())}–{max(horas_ar.values())} h "
                       f"(dispersión {dispersion} h)")
     msg = " · ".join(partes)
+    if avisos_finde:
+        msg += " ‖ AVISO R28: " + " | ".join(avisos_finde[:12])
     if fallos:
         return False, "FALLOS: " + " | ".join(fallos[:12]) + " ‖ " + msg
     return True, msg

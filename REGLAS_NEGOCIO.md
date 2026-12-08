@@ -98,6 +98,12 @@ El calendario se genera para **cualquier año**.
   lleva desde su guardia anterior. Cuando la plantilla está casi llena (p. ej. 1 módulo con
   pocas enfermeras) hay poco margen y puede haber guardias con un solo día de descanso
   entre ellas: es lo máximo que permiten las horas pedidas.
+- **R28.** Cada enfermera de área (R1, R2, …) tiene que descansar **al menos un fin de semana
+  completo al mes**: viernes, sábado y domingo libres, todos dentro del mismo mes. Un
+  sábado festivo asignado a esa enfermera cuenta como guardia y bloquea ese fin de semana.
+  El calendario busca cumplirlo intercambiando guardias entre enfermeras de área de la misma
+  categoría. Si con la plantilla del formulario no es posible, la generación **no se
+  bloquea**: el informe muestra un aviso con los meses afectados.
 
 ---
 

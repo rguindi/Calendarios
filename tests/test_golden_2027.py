@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Golden 2027 (§7/§9.1): la entrada del formulario regenera la asignación
-congelada en `referencia/golden_2027_rev11.json` y cumple los invariantes Rev. 2."""
+congelada en `referencia/golden_2027_rev12.json` y cumple los invariantes Rev. 2."""
 
 import datetime
 import json
@@ -13,13 +13,13 @@ if str(RAIZ) not in sys.path:
     sys.path.insert(0, str(RAIZ))
 
 from logica.calendario import Calendario                      # noqa: E402
-from logica.solver import resolver_plan                       # noqa: E402
+from logica.solver import findes_del_mes, resolver_plan       # noqa: E402
 from logica.validar_resultado import validar_resultado        # noqa: E402
 from logica.verificar_libro import verificar_libro            # noqa: E402
 from logica.generador import GeneradorExcel, FILA_INICIO_RESUMEN  # noqa: E402
 from logica.excel_logica import procesar                      # noqa: E402
 
-GOLDEN = json.loads((RAIZ / "referencia" / "golden_2027_rev11.json").read_text())
+GOLDEN = json.loads((RAIZ / "referencia" / "golden_2027_rev12.json").read_text())
 ENTRADA = dict(GOLDEN["entrada"])
 ENTRADA["anio"] = GOLDEN["anio"]
 
@@ -79,6 +79,15 @@ class TestGolden2027(unittest.TestCase):
 
     def test_validador_interno_ok(self):
         self.assertTrue(self.ok_v, self.informe_v)
+
+    def test_area_con_finde_libre_cada_mes(self):
+        """R28: cada enfermera de área tiene un V-S-D libre al mes."""
+        for nombre, ls in self.asign.area.items():
+            fs = {datetime.date.fromisoformat(x) for x in ls}
+            for m in range(1, 13):
+                self.assertTrue(
+                    any(not (fs & t) for t in findes_del_mes(2027, m)),
+                    f"{nombre} sin fin de semana libre en {m:02d}/2027")
 
     def test_parejas_y_descanso(self):
         fs = {n: {datetime.date.fromisoformat(x) for x in ls}
